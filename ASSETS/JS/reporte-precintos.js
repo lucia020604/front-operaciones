@@ -633,7 +633,7 @@ function celdaUltimaDescargaControlHTML(usuario) {
 
   const f = new Date(registro.fecha);
   const fechaHora = `${f.toLocaleDateString('es-PE')} ${f.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' })}`;
-  const materialTexto = registro.modo === 'material' && registro.material ? ` (${registro.material})` : '';
+  const materialTexto = registro.material ? ` (${registro.material})` : '';
 
   return `
     <div class="ultima-descarga-linea1">${fechaHora}</div>
@@ -861,6 +861,33 @@ function actualizarCabeceraLedgerOperador() {
   document.getElementById('ledgerOperadorTotalUsado').textContent = resumen.totalUsado;
   document.getElementById('ledgerOperadorScrap').textContent = resumen.totalScrap;
   document.getElementById('ledgerOperadorTotalReportado').textContent = resumen.totalUsado + resumen.totalScrap;
+  actualizarBotonDescargaLedger();
+}
+
+// El Registro de Control solo se descarga POR MATERIAL: hace falta tener
+// exactamente un material aplicado en el filtro (con "Buscar") — sin material
+// o con varios, el botón queda deshabilitado y avisa qué hacer.
+function materialUnicoLedgerAplicado() {
+  const m = ledgerFiltrosAplicados.materiales;
+  return m && m.size === 1 ? [...m][0] : null;
+}
+
+function actualizarBotonDescargaLedger() {
+  const btn = document.getElementById('btnDescargarRegistroControl');
+  if (!btn) return;
+  const material = materialUnicoLedgerAplicado();
+  btn.disabled = !material;
+  btn.title = material
+    ? `Descargar el Registro de Control de ${material}`
+    : (ledgerFiltrosAplicados.materiales.size > 1
+        ? 'Selecciona un solo material para descargar'
+        : 'Selecciona un material (y pulsa Buscar) para descargar');
+}
+
+function descargarRegistroControlLedger() {
+  const material = materialUnicoLedgerAplicado();
+  if (!material) { mostrarToast('Selecciona un material y pulsa Buscar para descargar el Registro de Control.'); return; }
+  descargarRegistroControlPDF({ operador: ledgerOperadorActivoUsuario, material, ...obtenerRangoLedgerActivo() });
 }
 
 function abrirModalLedgerOperador(usuario) {

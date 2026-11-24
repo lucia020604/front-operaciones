@@ -33,7 +33,9 @@ function poblarFiltroUsuarioGastos() {
     usuarios.map(u => `<option value="${u}">${nombreColaboradorGastos(u)}</option>`).join('');
 }
 
-function filtrarGastosOperativos() {
+let paginaGastos = 1; // página actual de la grilla principal
+function filtrarGastosOperativos(resetPagina = true) {
+  if (resetPagina) paginaGastos = 1;
   const texto = document.getElementById('searchGastosOperativos').value.trim().toLowerCase();
   const usuario = document.getElementById('filterGastosUsuario').value;
   const tipo = document.getElementById('filterGastosTipo').value;
@@ -57,10 +59,7 @@ function filtrarGastosOperativos() {
       if (!matchNombre && !matchDetalle) return false;
     }
     if (usuario && grupo.usuario !== usuario) return false;
-    if (aprobacion) {
-      const est = estadoAprobacionGrupo(grupo).estado;
-      if (est !== aprobacion) return false;
-    }
+    if (aprobacion && !periodosAprobacionDeGrupo(grupo).some(p => estadoAprobacionGrupo(grupo, p).estado === aprobacion)) return false;
     if (tipo && !grupo.reportes.some(r => r.tipo === tipo)) return false;
     if (rango) {
       const dentroDelRango = grupo.reportes.some(r => {
@@ -82,24 +81,8 @@ function limpiarFiltrosGastosOperativos() {
   document.getElementById('filterGastosTipo').value = '';
   document.getElementById('filterGastosPeriodo').value = '';
   document.getElementById('filterGastosAprobacion').value = '';
+  paginaGastos = 1;
   renderTablaGastosOperativos();
-}
-
-// Atajo del aviso "N operadores pendientes de aprobar"
-function filtrarSoloPendientesAprobacion() {
-  document.getElementById('filterGastosAprobacion').value = 'Pendiente';
-  filtrarGastosOperativos();
-}
-
-// Aviso con los operadores que aún faltan por aprobar (Pendiente o Parcial)
-// en el período evaluado; solo lo ve quien puede aprobar.
-function actualizarAvisoPendientesAprobacion() {
-  const aviso = document.getElementById('aprobPendientesAviso');
-  if (!aviso) return;
-  const n = agruparGastosPorOperador().filter(g => estadoAprobacionGrupo(g).pendientes.length).length;
-  aviso.style.display = puedeAprobarGastos() && n > 0 ? '' : 'none';
-  document.getElementById('aprobPendientesBtn').textContent =
-    `${n} operador${n !== 1 ? 'es' : ''} pendiente${n !== 1 ? 's' : ''} de aprobar — ver`;
 }
 
 /* =================================================
@@ -153,7 +136,9 @@ async function descargarReportePorId(reporteId, formato) {
   if (formato === 'excel') await descargarWorkbookGastos(d);
   else abrirVentanaReporteGastos(d, { imprimir: true });
 
+  confirmarFechaEmisionGastos(d);
   registrarUltimaDescargaGastos(usuario, r.tipo, desde, hasta);
+  filtrarGastosOperativos(false);
 }
 
 // Resumen de un reporte puntual (un período de uno de los 3 tipos): N° de
@@ -171,184 +156,159 @@ function resumenReporteGasto(r) {
 }
 
 /* =================================================
-   APROBACIÓN POR PERÍODO — solo se aprueba el reporte de Días a Bordo (no todos los
+   APROBACIÓN POR DÍA (cada jornada, en el Detalle) — solo Días a Bordo (no todos los
    operadores lo tienen: sin Días a Bordo en el período no hay nada que aprobar).
    Quien tiene el permiso "Autorizar" de Precintos puede aprobarlo de a uno (ícono ✓
    de la fila o desde "Ver") o varios a la vez (casillas + "Aprobar seleccionados").
    El período es el elegido en el filtro Período; sin filtro, el más reciente de
    Días a Bordo de cada operador.
 ================================================= */
-let aprobSeleccion = new Set();   // claves de operador marcadas
-let aprobPendienteClaves = [];    // claves del modal de confirmación abierto
 
-// Período que se evalúa/aprueba para un operador: su reporte de Días a Bordo (con registros)
-// dentro del período elegido, o el más reciente si no se eligió período.
-function periodoAprobacionDeGrupo(grupo) {
+// Todos los períodos de Días a Bordo (con registros) de un operador, el más
+// reciente primero; si hay filtro Período, solo los que caen dentro de ese rango.
+function periodosAprobacionDeGrupo(grupo) {
   const rango = rangoDePeriodoSeleccionado('filterGastosPeriodo');
   let candidatos = grupo.reportes.filter(r => r.tipo === TIPO_GASTO_APROBABLE && reporteTieneRegistros(r));
   if (rango) candidatos = candidatos.filter(r => fechaDDMMYYYYaISO(r.fechaHasta) >= rango.desde && fechaDDMMYYYYaISO(r.fechaDesde) <= rango.hasta);
-  const ultimo = candidatos.reduce((mas, r) => (!mas || fechaDDMMYYYYaISO(r.fechaHasta) > fechaDDMMYYYYaISO(mas.fechaHasta)) ? r : mas, null);
-  if (!ultimo) return null;
-  return {
-    fechaDesde: ultimo.fechaDesde, fechaHasta: ultimo.fechaHasta,
-    nombre: asegurarPeriodoGastoNombrado(ultimo.fechaDesde, ultimo.fechaHasta),
-    reportes: candidatos.filter(r => r.fechaDesde === ultimo.fechaDesde && r.fechaHasta === ultimo.fechaHasta)
-  };
+  const porClave = new Map();
+  candidatos.forEach(r => {
+    const clave = `${r.fechaDesde}|${r.fechaHasta}`;
+    if (!porClave.has(clave)) porClave.set(clave, { fechaDesde: r.fechaDesde, fechaHasta: r.fechaHasta, nombre: asegurarPeriodoGastoNombrado(r.fechaDesde, r.fechaHasta), reportes: [] });
+    porClave.get(clave).reportes.push(r);
+  });
+  return [...porClave.values()].sort((a, b) => fechaDDMMYYYYaISO(b.fechaHasta).localeCompare(fechaDDMMYYYYaISO(a.fechaHasta)));
 }
 
-function estadoAprobacionGrupo(grupo) {
-  const periodo = periodoAprobacionDeGrupo(grupo);
-  if (!periodo) return { periodo: null, estado: 'Sin Días a Bordo', aprobados: 0, total: 0, pendientes: [] };
-  const pendientes = periodo.reportes.filter(r => !aprobacionReporteGasto(r.id));
-  const aprobados = periodo.reportes.length - pendientes.length;
-  // Solo dos estados: con aprobación o sin ella (si algo del período falta, es Pendiente).
-  const estado = !pendientes.length ? 'Aprobado' : 'Pendiente';
-  return { periodo, estado, aprobados, total: periodo.reportes.length, pendientes };
+// Período más reciente del operador (compatibilidad).
+function periodoAprobacionDeGrupo(grupo) {
+  return periodosAprobacionDeGrupo(grupo)[0] || null;
 }
 
+// Días a Bordo (cada jornada trabajada) de todos los reportes de un período.
+function diasABordoDePeriodo(periodo) {
+  return periodo.reportes.flatMap(r => {
+    regenerarDiasABordo(r.id);
+    const d = obtenerDetalleGastoPorTipo(r.tipo, r.id);
+    return d ? d.grilla.filter(f => f.jornadaId) : [];
+  });
+}
+
+// La aprobación es POR DÍA (jornada): el estado del operador se deriva de sus días.
+// Solo 3 estados: Pendiente = queda algún día sin revisar; Revisado = todos los
+// días ya fueron aprobados o rechazados; Sin Días a Bordo = nada que revisar.
+function estadoAprobacionGrupo(grupo, periodoElegido) {
+  const periodo = periodoElegido || periodoAprobacionDeGrupo(grupo);
+  if (!periodo) return { periodo: null, estado: 'Sin Días a Bordo', aprobados: 0, rechazados: 0, total: 0, pendientes: [] };
+  const dias = diasABordoDePeriodo(periodo);
+  const pendientes = dias.filter(f => f.aprobacion === 'Pendiente');
+  const aprobados = dias.filter(f => f.aprobacion === 'Aprobado').length;
+  const rechazados = dias.filter(f => f.aprobacion === 'Rechazado').length;
+  const estado = !dias.length ? 'Sin Días a Bordo' : pendientes.length ? 'Pendiente' : 'Revisado';
+  return { periodo, estado, aprobados, rechazados, total: dias.length, pendientes };
+}
+
+function plural(n, uno, varios) { return `${n} ${n === 1 ? uno : varios}`; }
+
+// Estado de la revisión día por día de un operador: solo 3 estados.
+// Pendiente (queda algo sin revisar), Revisado (todo aprobado o rechazado) y
+// Sin Días a Bordo. El desglose (aprobados / rechazados / pendientes) sale en
+// el tooltip.
 function badgeAprobacion(info) {
   if (info.estado === 'Sin Días a Bordo') return '<span class="badge badge-gris" title="Este operador no tiene Días a Bordo en el período: no hay nada que aprobar">Sin Días a Bordo</span>';
-  if (info.estado === 'Aprobado') {
-    const quien = aprobacionReporteGasto(info.periodo.reportes[0].id);
-    return `<span class="aprob-estado"><span class="badge badge-vigente"><span class="badge-dot"></span>Aprobado</span>${quien ? `<small>${quien.aprobadoPor} · ${quien.fecha}</small>` : ''}</span>`;
+  const pend = info.pendientes.length;
+  const detalle = `${info.aprobados} aprobado${info.aprobados !== 1 ? 's' : ''} · ${info.rechazados} rechazado${info.rechazados !== 1 ? 's' : ''} · ${pend} pendiente${pend !== 1 ? 's' : ''}`;
+  return info.estado === 'Revisado'
+    ? `<span class="badge badge-vigente" title="${detalle}"><span class="badge-dot"></span>Revisado</span>`
+    : `<span class="badge badge-por-vencer" title="${detalle}"><span class="badge-dot"></span>Pendiente</span>`;
+}
+
+/* ---- Paginación de la grilla principal ---- */
+function gastosTamanoPagina() {
+  const select = document.getElementById('gastosPagSelect');
+  return select ? Number(select.value) || 10 : 10;
+}
+
+function gastosCambiarTamanoPagina() {
+  paginaGastos = 1;
+  filtrarGastosOperativos(false);
+}
+
+function gastosIrAPagina(numero) {
+  paginaGastos = numero;
+  filtrarGastosOperativos(false);
+}
+
+function renderPaginacionGastos(totalPaginas) {
+  const prev = document.getElementById('gastosPagPrev');
+  const next = document.getElementById('gastosPagNext');
+  const numeros = document.getElementById('gastosPagNumeros');
+  if (!prev || !next || !numeros) return;
+  prev.disabled = paginaGastos <= 1;
+  next.disabled = paginaGastos >= totalPaginas;
+  numeros.innerHTML = '';
+  for (let i = 1; i <= totalPaginas; i++) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pag-btn' + (i === paginaGastos ? ' active' : '');
+    btn.textContent = i;
+    btn.onclick = () => gastosIrAPagina(i);
+    numeros.appendChild(btn);
   }
-  return '<span class="badge badge-gris"><span class="badge-dot"></span>Pendiente</span>';
 }
 
 function renderTablaGastosOperativos(gruposFiltrados) {
   const grupos = gruposFiltrados || agruparGastosPorOperador();
   const tbody = document.getElementById('tbodyGastosOperativos');
-  const puede = puedeAprobarGastos();
-  actualizarAvisoPendientesAprobacion();
-  document.querySelectorAll('.aprob-col').forEach(th => { th.style.display = puede ? '' : 'none'; });
-
-  // la selección solo conserva operadores que siguen visibles y con algo por aprobar
-  const pendientesVisibles = new Set(grupos.filter(g => estadoAprobacionGrupo(g).pendientes.length).map(g => g.clave));
-  aprobSeleccion = new Set([...aprobSeleccion].filter(c => pendientesVisibles.has(c)));
 
   if (!grupos.length) {
-    tbody.innerHTML = `<tr><td colspan="${puede ? 7 : 6}" class="submodulo-tabla-vacio">No se encontraron registros de gastos operativos.</td></tr>`;
-    actualizarBarraAprobacion(0);
+    tbody.innerHTML = `<tr><td colspan="7" class="submodulo-tabla-vacio">No se encontraron registros de gastos operativos.</td></tr>`;
     return;
   }
 
-  tbody.innerHTML = grupos.map(grupo => {
-    const info = estadoAprobacionGrupo(grupo);
-    const hayPendientes = info.pendientes.length > 0;
-    const check = puede
-      ? `<td class="col-check">${hayPendientes ? `<input type="checkbox" ${aprobSeleccion.has(grupo.clave) ? 'checked' : ''} onchange="toggleFilaAprobacion('${grupo.clave}', this.checked)" title="Seleccionar para aprobar">` : ''}</td>`
-      : '';
-    const btnAprobar = puede && hayPendientes
-      ? `<button class="btn-accion btn-aprobar" title="Aprobar Días a Bordo del período" onclick="abrirConfirmarAprobacion(['${grupo.clave}'])">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M20 6 9 17l-5-5"/></svg>
-        </button>`
-      : '';
+  // Una fila por operador y período (el más reciente primero); un operador sin
+  // Días a Bordo tiene una sola fila "Sin Días a Bordo", al final.
+  const filtroAprobacion = document.getElementById('filterGastosAprobacion').value;
+  const filas = grupos.flatMap(grupo => {
+    const periodos = periodosAprobacionDeGrupo(grupo);
+    if (!periodos.length) return filtroAprobacion ? [] : [{ grupo, info: estadoAprobacionGrupo(grupo) }];
+    return periodos.map(p => ({ grupo, info: estadoAprobacionGrupo(grupo, p) }))
+      .filter(f => !filtroAprobacion || f.info.estado === filtroAprobacion);
+  }).sort((x, y) => {
+    const a = x.info.periodo ? fechaDDMMYYYYaISO(x.info.periodo.fechaHasta) : '';
+    const b = y.info.periodo ? fechaDDMMYYYYaISO(y.info.periodo.fechaHasta) : '';
+    return b.localeCompare(a);
+  });
+
+  if (!filas.length) {
+    tbody.innerHTML = `<tr><td colspan="7" class="submodulo-tabla-vacio">No se encontraron registros de gastos operativos.</td></tr>`;
+    renderPaginacionGastos(1);
+    return;
+  }
+
+  // Solo se muestran los registros de la página actual (según "Mostrar N registros").
+  const tamano = gastosTamanoPagina();
+  const totalPaginas = Math.max(1, Math.ceil(filas.length / tamano));
+  if (paginaGastos > totalPaginas) paginaGastos = totalPaginas;
+  if (paginaGastos < 1) paginaGastos = 1;
+  const visibles = filas.slice((paginaGastos - 1) * tamano, paginaGastos * tamano);
+  renderPaginacionGastos(totalPaginas);
+
+  tbody.innerHTML = visibles.map(({ grupo, info }) => {
     return `
     <tr>
-      ${check}
       <td>${grupo.nombre}</td>
       <td>${grupo.apellido}</td>
       <td>${info.periodo ? info.periodo.nombre : '—'}</td>
+      <td class="rango-fechas-cell">${info.periodo ? `${info.periodo.fechaDesde} al ${info.periodo.fechaHasta}` : '—'}</td>
       <td>${badgeAprobacion(info)}</td>
       <td class="ultima-descarga-cell">${grupo.usuario ? textoUltimaDescargaGastosOperador(grupo.usuario) : 'Sin descargas registradas'}</td>
       <td class="opciones">
-        ${btnAprobar}
-        <button class="btn-accion btn-ver" title="Ver" onclick="abrirSelectorPreviewGastos('${grupo.clave}')">
+        <button class="btn-accion btn-ver" title="Ver" onclick="abrirSelectorPreviewGastos('${grupo.clave}'${info.periodo ? `, '${info.periodo.fechaDesde}', '${info.periodo.fechaHasta}'` : ''})">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s4-8 10-8 10 8 10 8-4 8-10 8-10-8-10-8z"/><circle cx="12" cy="12" r="3"/></svg>
         </button>
       </td>
     </tr>`;
   }).join('');
-
-  actualizarBarraAprobacion(pendientesVisibles.size);
-}
-
-// ---- selección masiva ----
-function toggleFilaAprobacion(clave, marcado) {
-  if (marcado) aprobSeleccion.add(clave); else aprobSeleccion.delete(clave);
-  actualizarBarraAprobacion();
-}
-
-function seleccionarTodosAprobacion(marcado) {
-  document.querySelectorAll('#tbodyGastosOperativos td.col-check input').forEach(chk => {
-    const clave = chk.getAttribute('onchange').match(/'([^']+)'/)[1];
-    chk.checked = marcado;
-    if (marcado) aprobSeleccion.add(clave); else aprobSeleccion.delete(clave);
-  });
-  actualizarBarraAprobacion();
-}
-
-function limpiarSeleccionAprobacion() {
-  aprobSeleccion.clear();
-  document.querySelectorAll('#tbodyGastosOperativos td.col-check input').forEach(chk => { chk.checked = false; });
-  actualizarBarraAprobacion();
-}
-
-function actualizarBarraAprobacion(totalPendientes) {
-  const bar = document.getElementById('aprobBar');
-  if (!bar) return;
-  const n = aprobSeleccion.size;
-  bar.style.display = puedeAprobarGastos() && n > 0 ? '' : 'none';
-  document.getElementById('aprobBarTexto').textContent = `${n} operador${n !== 1 ? 'es' : ''} seleccionado${n !== 1 ? 's' : ''}`;
-  const todos = document.getElementById('aprobCheckTodos');
-  if (todos) {
-    const visibles = document.querySelectorAll('#tbodyGastosOperativos td.col-check input').length;
-    todos.checked = visibles > 0 && n >= visibles;
-  }
-}
-
-// ---- confirmación (individual o masiva) ----
-function abrirConfirmarAprobacion(claves) {
-  if (!puedeAprobarGastos()) { mostrarToast('No tienes permiso para aprobar Días a Bordo.'); return; }
-  const grupos = agruparGastosPorOperador();
-  const filas = claves.map(c => grupos.find(g => g.clave === c)).filter(Boolean)
-    .map(g => ({ g, info: estadoAprobacionGrupo(g) })).filter(x => x.info.pendientes.length);
-  if (!filas.length) { mostrarToast('No hay Días a Bordo pendientes de aprobar en la selección.'); return; }
-
-  aprobPendienteClaves = filas.map(x => x.g.clave);
-  const totalReportes = filas.reduce((s, x) => s + x.info.pendientes.length, 0);
-  document.getElementById('aprobarGastosTitulo').textContent = filas.length === 1 ? `Aprobar Días a Bordo — ${filas[0].g.nombre} ${filas[0].g.apellido}` : 'Aprobar Días a Bordo (masivo)';
-  document.getElementById('aprobarGastosResumen').textContent =
-    `Se aprobará${totalReportes !== 1 ? 'n' : ''} ${totalReportes} reporte${totalReportes !== 1 ? 's' : ''} de Días a Bordo de ${filas.length} operador${filas.length !== 1 ? 'es' : ''}. Quedará registrado quién los aprobó y cuándo.`;
-  document.getElementById('tbodyAprobarGastos').innerHTML = filas.map(({ g, info }) => `<tr>
-      <td>${g.nombre} ${g.apellido}</td>
-      <td>${info.periodo.nombre}</td>
-      <td>${info.pendientes.map(r => { const res = resumenReporteGasto(r); return `${res.cantidad} día${res.cantidad !== 1 ? 's' : ''} · S/ ${res.total.toFixed(2)}`; }).join('')}</td>
-    </tr>`).join('');
-  document.getElementById('btnConfirmarAprobacion').lastChild.textContent = filas.length === 1 ? ' Aprobar' : ` Aprobar ${totalReportes} Días a Bordo`;
-  abrirModal('modalAprobarGastos');
-}
-
-function confirmarAprobacion() {
-  const grupos = agruparGastosPorOperador();
-  const ids = aprobPendienteClaves.flatMap(c => {
-    const g = grupos.find(x => x.clave === c);
-    return g ? estadoAprobacionGrupo(g).pendientes.map(r => r.id) : [];
-  });
-  const n = aprobarReportesGasto(ids);
-  cerrarModal('modalAprobarGastos');
-  aprobPendienteClaves = [];
-  aprobSeleccion.clear();
-  filtrarGastosOperativos();
-  mostrarToast(n ? `${n} reporte${n !== 1 ? 's' : ''} de Días a Bordo aprobado${n !== 1 ? 's' : ''} correctamente.` : 'No había Días a Bordo pendientes de aprobar.');
-}
-
-// Aprobar / anular un reporte puntual desde "Ver"
-function aprobarReporteIndividual(reporteId, claveGrupo) {
-  const n = aprobarReportesGasto([reporteId]);
-  mostrarToast(n ? 'Días a Bordo aprobado.' : 'Este reporte ya estaba aprobado.');
-  refrescarTrasAprobacion(claveGrupo);
-}
-
-function anularAprobacionIndividual(reporteId, claveGrupo) {
-  if (anularAprobacionReporteGasto(reporteId)) mostrarToast('Aprobación anulada; el reporte vuelve a Pendiente.');
-  refrescarTrasAprobacion(claveGrupo);
-}
-
-function refrescarTrasAprobacion(claveGrupo) {
-  const grupo = agruparGastosPorOperador().find(g => g.clave === claveGrupo);
-  if (grupo) renderPreviewGastosLista(grupo);
-  filtrarGastosOperativos();
 }
 
 /* =================================================
@@ -356,7 +316,9 @@ function refrescarTrasAprobacion(claveGrupo) {
    a Bordo); cada uno abre el Detalle real de su período más reciente, donde
    vive el botón "Descargar" (abre el modal de "elegir formato" Excel/PDF).
 ================================================= */
-function abrirSelectorPreviewGastos(clave) {
+let previewPeriodoActivo = null; // { desde, hasta } del período de la fila elegida
+function abrirSelectorPreviewGastos(clave, desde, hasta) {
+  previewPeriodoActivo = desde && hasta ? { desde, hasta } : null;
   const grupo = agruparGastosPorOperador().find(g => g.clave === clave);
   if (!grupo) return;
   if (!grupo.usuario) { mostrarToast('Este operador no tiene un usuario del sistema asociado; no se puede generar el reporte.'); return; }
@@ -371,7 +333,8 @@ function renderPreviewGastosLista(grupo) {
   const iconoOjo = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s4-8 10-8 10 8 10 8-4 8-10 8-10-8-10-8z"/><circle cx="12" cy="12" r="3"/></svg>';
 
   cont.innerHTML = TIPOS_GASTO_PREVIEW.map(tipo => {
-    const reportes = grupo.reportes.filter(r => r.tipo === tipo && reporteTieneRegistros(r));
+    const reportes = grupo.reportes.filter(r => r.tipo === tipo && reporteTieneRegistros(r)
+      && (!previewPeriodoActivo || (r.fechaDesde === previewPeriodoActivo.desde && r.fechaHasta === previewPeriodoActivo.hasta)));
     if (!reportes.length) {
       return `<div class="preview-gastos-opcion preview-gastos-opcion-vacia">
         <span class="preview-gastos-opcion-info">
@@ -392,21 +355,30 @@ function renderPreviewGastosLista(grupo) {
         <span class="preview-gastos-opcion-titulo">${tipo}</span>
         <span class="preview-gastos-opcion-sub">${asegurarPeriodoGastoNombrado(ultimo.fechaDesde, ultimo.fechaHasta)}</span>
         <span class="preview-gastos-opcion-descarga">${textoUltimaDescargaGastos(grupo.usuario, tipo)}</span>
-        <span class="preview-gastos-aprob">${tipo !== TIPO_GASTO_APROBABLE ? '' : (() => {
-          const ap = aprobacionReporteGasto(ultimo.id);
-          return ap
-            ? `<span class="badge badge-vigente"><span class="badge-dot"></span>Aprobado</span> ${ap.aprobadoPor} · ${ap.fecha} ${ap.hora}`
-            : '<span class="badge badge-gris"><span class="badge-dot"></span>Pendiente</span>';
-        })()}</span>
+        <span class="preview-gastos-aprob">${tipo !== TIPO_GASTO_APROBABLE ? '' : resumenRevisionReporte(ultimo)}</span>
       </span>
       <span class="preview-gastos-opcion-acciones">
-        ${puedeAprobarGastos() && tipo === TIPO_GASTO_APROBABLE ? (aprobacionReporteGasto(ultimo.id)
-          ? `<button type="button" class="btn-accion btn-anular-aprob" title="Anular aprobación" onclick="anularAprobacionIndividual(${ultimo.id}, '${grupo.clave}')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg></button>`
-          : `<button type="button" class="btn-accion btn-aprobar" title="Aprobar este reporte" onclick="aprobarReporteIndividual(${ultimo.id}, '${grupo.clave}')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M20 6 9 17l-5-5"/></svg></button>`) : ''}
         <button type="button" class="btn-accion btn-ver" title="Ver" onclick="cerrarModal('modalPreviewGastos'); abrirDetalleGasto(${ultimo.id})">${iconoOjo}</button>
       </span>
     </div>`;
   }).join('');
+}
+
+// Resumen en texto simple de la revisión día por día de un reporte de Días a
+// Bordo: "3 días · 2 aprobados · 1 pendiente" (los rechazados solo si hay).
+function resumenRevisionReporte(r) {
+  regenerarDiasABordo(r.id);
+  const d = obtenerDetalleGastoPorTipo(r.tipo, r.id);
+  const dias = d ? d.grilla.filter(f => f.jornadaId) : [];
+  const a = dias.filter(f => f.aprobacion === 'Aprobado').length;
+  const rj = dias.filter(f => f.aprobacion === 'Rechazado').length;
+  const p = dias.length - a - rj;
+  const partes = [
+    `<span class="rev-resumen-ok">${plural(a, 'aprobado', 'aprobados')}</span>`,
+    rj ? `<span class="rev-resumen-no">${plural(rj, 'rechazado', 'rechazados')}</span>` : '',
+    `<span class="${p ? 'rev-resumen-pend' : ''}">${plural(p, 'pendiente', 'pendientes')}</span>`
+  ].filter(Boolean);
+  return `<span class="rev-resumen">${plural(dias.length, 'día', 'días')} · ${partes.join(' · ')}</span>`;
 }
 
 // El reporte (período) más reciente de un tipo dado, por fechaHasta — "Ver"

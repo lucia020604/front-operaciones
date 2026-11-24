@@ -598,16 +598,16 @@
           <div class="submodulo-titulo">Nuevo período</div>
           <div class="dia-especial-row">
             <div class="form-group-modal">
-              <label class="modal-label">Nombre</label>
-              <input type="text" class="modal-input" id="nuevoPeriodoNombre" placeholder="Ej. Octubre 2026">
+              <label class="modal-label">Año</label>
+              <select class="modal-input" id="nuevoPeriodoAnio"><option value="">Seleccionar</option></select>
             </div>
             <div class="form-group-modal">
-              <label class="modal-label">Fecha de inicio</label>
-              <input type="date" class="modal-input" id="nuevoPeriodoInicio">
+              <label class="modal-label">Día de inicio</label>
+              <input type="number" class="modal-input" id="nuevoPeriodoDiaInicio" min="1" max="28" value="10" title="Mismo día de inicio para todos los períodos del año">
             </div>
             <div class="form-group-modal">
-              <label class="modal-label">Fecha de fin</label>
-              <input type="date" class="modal-input" id="nuevoPeriodoFin">
+              <label class="modal-label">Día de fin</label>
+              <input type="number" class="modal-input" id="nuevoPeriodoDiaFin" min="1" max="28" value="9" title="Mismo día de fin para todos los períodos del año (mes siguiente)">
             </div>
             <button type="button" class="btn-anadir" onclick="crearPeriodoGasto()">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 12h14"/><path d="M12 5v14"/></svg>

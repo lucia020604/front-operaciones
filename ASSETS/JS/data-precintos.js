@@ -583,6 +583,45 @@ const GENERAR_REGISTROS_PRECINTOS_SEED = [
     detalle: [
       { colaborador: 'r.bravo', precinto: 'A-09903', viaje: 'V-2151', fecha: '23/07/2026', observacion: '', tipoOperacion: 'Carga / M/N Stena Impression', terminal: 'Terminal Sur' }
     ] }
+  ,
+  // EJEMPLO del período actual (Noviembre 2026: 10/11 al 09/12): 4 días a bordo
+  // de e.allccaco con precintos de ASG26000014, para probar la aprobación por
+  // día en Gastos Operativos > Días a Bordo (ver seed de revisiones en
+  // data-movil.js: 10/11 aprobado a mano, 11/11 rechazado con comentario,
+  // 12/11 y 13/11 pendientes — el período sigue abierto, no hay aprobación
+  // automática hasta que cierre el 09/12).
+  { registroCodigos: ['PRE26000022'], numero: 'GRP26000100', fechaEmision: '10/11/2026',
+    fechaInicio: '10/11/2026', fechaFin: '', asignacionId: 14, estado: 'Pendiente',
+    detalle: [
+      { colaborador: 'e.allccaco', precinto: 'K-90001', viaje: 'V-2201', fecha: '10/11/2026', observacion: '', tipoOperacion: 'Descarga / M/N Stena Polar', terminal: 'Terminal Callao' },
+      { colaborador: 'e.allccaco', precinto: 'K-90002', viaje: 'V-2201', fecha: '11/11/2026', observacion: '', tipoOperacion: 'Descarga / M/N Stena Polar', terminal: 'Terminal Callao' },
+      { colaborador: 'e.allccaco', precinto: 'K-90003', viaje: 'V-2201', fecha: '12/11/2026', observacion: '', tipoOperacion: 'Descarga / M/N Stena Polar', terminal: 'Terminal Callao' },
+      { colaborador: 'e.allccaco', precinto: 'K-90004', viaje: 'V-2201', fecha: '13/11/2026', observacion: '', tipoOperacion: 'Descarga / M/N Stena Polar', terminal: 'Terminal Callao' }
+    ] },
+  // EJEMPLOS del período actual (Noviembre 2026) para r.bravo (3 días a bordo,
+  // todos ya revisados → "Revisado") y j.gomez (2 días, ninguno revisado →
+  // "Pendiente"). Ver las revisiones de ejemplo en data-movil.js.
+  { registroCodigos: ['PRE26000023'], numero: 'GRP26000101', fechaEmision: '10/11/2026',
+    fechaInicio: '10/11/2026', fechaFin: '', asignacionId: 15, estado: 'Pendiente',
+    detalle: [
+      { colaborador: 'r.bravo', precinto: 'M-91001', viaje: 'V-2214', fecha: '10/11/2026', observacion: '', tipoOperacion: 'Descarga / M/N Costa Azul', terminal: 'Terminal Callao' },
+      { colaborador: 'r.bravo', precinto: 'M-91002', viaje: 'V-2214', fecha: '11/11/2026', observacion: '', tipoOperacion: 'Descarga / M/N Costa Azul', terminal: 'Terminal Callao' },
+      { colaborador: 'r.bravo', precinto: 'M-91003', viaje: 'V-2214', fecha: '12/11/2026', observacion: '', tipoOperacion: 'Descarga / M/N Costa Azul', terminal: 'Terminal Callao' }
+    ] },
+  { registroCodigos: ['PRE26000019'], numero: 'GRP26000102', fechaEmision: '11/11/2026',
+    fechaInicio: '11/11/2026', fechaFin: '', asignacionId: 13, estado: 'Pendiente',
+    detalle: [
+      { colaborador: 'j.gomez', precinto: 'F-70016', viaje: 'V-2401', fecha: '11/11/2026', observacion: '', tipoOperacion: 'Descarga / M/N Cordillera', terminal: 'Terminal Pisco' },
+      { colaborador: 'j.gomez', precinto: 'F-70017', viaje: 'V-2401', fecha: '12/11/2026', observacion: '', tipoOperacion: 'Descarga / M/N Cordillera', terminal: 'Terminal Pisco' }
+    ] },
+  // Período actual (Noviembre): 3 días más de j.gomez SIN revisar (ASG26000017).
+  { registroCodigos: ['PRE26000022'], numero: 'GRP26000103', fechaEmision: '13/11/2026',
+    fechaInicio: '13/11/2026', fechaFin: '', asignacionId: 17, estado: 'Pendiente',
+    detalle: [
+      { colaborador: 'j.gomez', precinto: 'K-90013', viaje: 'V-2401', fecha: '13/11/2026', observacion: '', tipoOperacion: 'Descarga / M/N Cordillera', terminal: 'Terminal Pisco' },
+      { colaborador: 'j.gomez', precinto: 'K-90014', viaje: 'V-2401', fecha: '14/11/2026', observacion: '', tipoOperacion: 'Descarga / M/N Cordillera', terminal: 'Terminal Pisco' },
+      { colaborador: 'j.gomez', precinto: 'K-90015', viaje: 'V-2401', fecha: '17/11/2026', observacion: '', tipoOperacion: 'Descarga / M/N Cordillera', terminal: 'Terminal Pisco' }
+    ] }
 ];
 const GENERAR_REGISTROS_PRECINTOS_DEMO = tgCargarCatalogo('precintosGenerarRegistrosData', GENERAR_REGISTROS_PRECINTOS_SEED);
 
@@ -604,6 +643,18 @@ function inyectarSeedFaltante(demo, seed, clave) {
 inyectarSeedFaltante(PRECINTOS_REGISTROS_DEMO, PRECINTOS_REGISTROS_SEED, 'codigo');
 inyectarSeedFaltante(ASIGNACIONES_PRECINTOS_DEMO, ASIGNACIONES_PRECINTOS_SEED, 'codigo');
 inyectarSeedFaltante(REPORTES_PRECINTOS_DEMO, REPORTES_PRECINTOS_SEED, 'asignacionId');
+// Limpieza de GRP de ejemplo viejos: una versión anterior de los ejemplos creó
+// GRP26000103/104/105 para las Asignaciones 14/15/13, pero cada Asignación solo
+// lee su PRIMER Detalle/GRP (y estos, inyectados al principio de la lista, le
+// ganaban a GRP26000100/101/102, que son los vigentes). Se descartan y sus usos
+// ya viven en esos tres GRP (ver parche más abajo).
+(function limpiarGrpEjemploObsoletos() {
+  const obsoletos = { GRP26000103: 14, GRP26000104: 15, GRP26000105: 13 };
+  for (let i = GENERAR_REGISTROS_PRECINTOS_DEMO.length - 1; i >= 0; i--) {
+    const r = GENERAR_REGISTROS_PRECINTOS_DEMO[i];
+    if (obsoletos[r.numero] === r.asignacionId) GENERAR_REGISTROS_PRECINTOS_DEMO.splice(i, 1);
+  }
+})();
 inyectarSeedFaltante(GENERAR_REGISTROS_PRECINTOS_DEMO, GENERAR_REGISTROS_PRECINTOS_SEED, 'numero');
 
 // Parches puntuales sobre registros que YA existían cacheados — la
@@ -628,6 +679,47 @@ if (asigAllccaco) {
     asigAllccaco.scrap.push({ precinto: 'B-20004', fecha: '04/10/2026', colaborador: 'e.allccaco', motivo: 'Cuerpo dañado por humedad durante el transporte.' });
   }
 }
+
+// EJEMPLOS de PERÍODOS ANTERIORES (Septiembre 10/09–09/10 y Octubre 10/10–09/11
+// de 2026, ya cerrados) para Días a Bordo. Una Asignación solo lee su PRIMER
+// Detalle/GRP, así que estos usos se agregan al GRP26000100/101/102 que ya
+// existe (también en navegadores con datos guardados). Los días sin revisión
+// a mano quedan aprobados automáticamente al cierre (ver cierrePeriodoGastoDeFecha
+// en data-gastos.js); revisiones manuales de ejemplo en data-movil.js.
+[
+  ['GRP26000100', 'Descarga / M/N Stena Polar', 'Terminal Callao', [
+  ['e.allccaco', 'K-90005', 'V-2201', '14/10/2026'],
+  ['e.allccaco', 'K-90006', 'V-2201', '15/10/2026'],
+  ['e.allccaco', 'K-90007', 'V-2201', '20/10/2026'],
+  ['e.allccaco', 'K-90008', 'V-2201', '21/10/2026'],
+  ['e.allccaco', 'K-90009', 'V-2201', '16/09/2026'],
+  ['e.allccaco', 'K-90010', 'V-2201', '17/09/2026'],
+  // Período actual (Noviembre): días SIN revisar
+  ['e.allccaco', 'K-90011', 'V-2201', '14/11/2026'],
+  ['e.allccaco', 'K-90012', 'V-2201', '17/11/2026']
+  ]],
+  ['GRP26000101', 'Descarga / M/N Costa Azul', 'Terminal Callao', [
+  ['r.bravo', 'M-91004', 'V-2214', '15/10/2026'],
+  ['r.bravo', 'M-91005', 'V-2214', '16/10/2026'],
+  ['r.bravo', 'M-91006', 'V-2214', '18/10/2026'],
+  ['r.bravo', 'M-91007', 'V-2214', '19/10/2026'],
+  ['r.bravo', 'M-91008', 'V-2214', '22/09/2026'],
+  ['r.bravo', 'M-91009', 'V-2214', '23/09/2026'],
+  // Período actual (Noviembre): día SIN revisar
+  ['r.bravo', 'M-91010', 'V-2214', '13/11/2026']
+  ]],
+  ['GRP26000102', 'Descarga / M/N Cordillera', 'Terminal Pisco', [
+  ['j.gomez', 'F-70018', 'V-2401', '22/10/2026'],
+  ['j.gomez', 'F-70019', 'V-2401', '27/10/2026'],
+  ['j.gomez', 'F-70020', 'V-2401', '24/09/2026']
+  ]]
+].forEach(([numero, tipoOperacion, terminal, usos]) => {
+  const grp = GENERAR_REGISTROS_PRECINTOS_DEMO.find(r => r.numero === numero);
+  if (!grp) return;
+  usos.forEach(([colaborador, precinto, viaje, fecha]) => {
+    if (!grp.detalle.some(d => d.precinto === precinto)) grp.detalle.push({ colaborador, precinto, viaje, fecha, observacion: '', tipoOperacion, terminal });
+  });
+});
 
 guardarEstadoPrecintos();
 

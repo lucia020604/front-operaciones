@@ -147,8 +147,8 @@
           <label class="select-label">Aprobación</label>
           <select class="select-input" id="filterGastosAprobacion">
             <option value="">Todos</option>
-            <option value="Aprobado">Con aprobación</option>
-            <option value="Pendiente">Sin aprobación</option>
+            <option value="Revisado">Revisado</option>
+            <option value="Pendiente">Pendiente</option>
           </select>
         </div>
         <button class="btn-buscar" onclick="filtrarGastosOperativos()">
@@ -162,30 +162,16 @@
       </div>
     </div>
 
-    <!-- TABLA: una fila por operador (no hay aprobación que cerrar). "Ver"
+    <!-- TABLA: una fila por operador (la aprobación es por día, en el Detalle de Días a Bordo). "Ver"
          abre el resumen de sus 3 reportes (Alimentos/Movilidad/Días a Bordo)
          del período actual, cada uno descargable; "Historial" abre el
          histórico por tipo+período con su propio filtro de operador y rango.
          Ver registro-gastos-operativos.js → renderTablaGastosOperativos(). -->
-    <!-- Aprobación masiva: aparece al marcar operadores (solo con permiso "Autorizar"). -->
-    <div class="aprob-pendientes" id="aprobPendientesAviso" style="display:none;margin:0 0 12px;">
-      <button type="button" class="btn-limpiar" id="aprobPendientesBtn" onclick="filtrarSoloPendientesAprobacion()"></button>
-    </div>
-    <div class="aprob-bar" id="aprobBar" style="display:none">
-      <span class="aprob-bar-texto" id="aprobBarTexto"></span>
-      <button type="button" class="btn-guardar" onclick="abrirConfirmarAprobacion([...aprobSeleccion])">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6 9 17l-5-5"/></svg>
-        Aprobar seleccionados
-      </button>
-      <button type="button" class="btn-cancelar" onclick="limpiarSeleccionAprobacion()">Quitar selección</button>
-    </div>
-
     <div class="table-wrap">
       <table class="data-table">
         <thead>
           <tr>
-            <th class="col-check aprob-col" style="display:none"><input type="checkbox" id="aprobCheckTodos" title="Seleccionar todos los pendientes" onchange="seleccionarTodosAprobacion(this.checked)"></th>
-            <th>Nombre</th><th>Apellido</th><th>Período</th><th>Aprobación</th><th>Última descarga</th><th>Opciones</th>
+            <th>Nombre</th><th>Apellido</th><th>Período</th><th>Rango de fechas</th><th>Aprobación de días</th><th>Última descarga</th><th>Opciones</th>
           </tr>
         </thead>
         <tbody id="tbodyGastosOperativos"></tbody>
@@ -193,18 +179,18 @@
     </div>
 
     <!-- PAGINACIÓN -->
-    <div class="pagination-bar">
+    <div class="pagination-bar" id="paginacionGastos">
       <div class="pagination-left">
         <span class="pag-text">Mostrar</span>
-        <select class="pag-select">
-          <option>10</option><option>15</option><option>20</option><option>50</option><option>100</option>
+        <select class="pag-select" id="gastosPagSelect" onchange="gastosCambiarTamanoPagina()">
+          <option selected>10</option><option>15</option><option>20</option><option>50</option><option>100</option>
         </select>
         <span class="pag-text">registros</span>
       </div>
       <div class="pagination-right">
-        <button class="pag-btn pag-btn-nav"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg></button>
-        <button class="pag-btn active">1</button>
-        <button class="pag-btn pag-btn-nav"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6 6-6"/></svg></button>
+        <button class="pag-btn pag-btn-nav" id="gastosPagPrev" onclick="gastosIrAPagina(paginaGastos - 1)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg></button>
+        <span id="gastosPagNumeros" class="pag-numeros"></span>
+        <button class="pag-btn pag-btn-nav" id="gastosPagNext" onclick="gastosIrAPagina(paginaGastos + 1)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg></button>
       </div>
     </div>
 
@@ -383,7 +369,7 @@
       <div class="table-wrap">
         <table class="data-table">
           <thead>
-            <tr><th>Día</th><th>Fecha</th><th>Lugar</th><th>Operación</th><th>Operación/Per</th><th>Buque</th><th>Detalle</th><th>Monto</th><th>Inicio / Fin de jornada</th><th>N° de Registro Diario</th></tr>
+            <tr><th>Día</th><th>Fecha</th><th>Lugar</th><th>Operación</th><th>Operación/Per</th><th>Buque</th><th>Detalle</th><th>Monto</th><th>Inicio / Fin de jornada</th><th>N° de Registro Diario</th><th class="col-revision">Aprobación</th><th class="col-revision-detalle">Revisión</th><th class="col-revision-comentario">Comentario</th></tr>
           </thead>
           <tbody id="tbodyDiasBordoGrilla"></tbody>
         </table>
@@ -511,37 +497,43 @@
     <div class="modal-body">
       <div class="preview-gastos-lista" id="previewGastosLista"></div>
     </div>
+    <div class="modal-footer">
+      <button class="btn-cancelar" onclick="cerrarModal('modalPreviewGastos')">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        Cancelar
+      </button>
+    </div>
   </div>
 </div>
 
 <!-- ============================================================
-     MODAL: CONFIRMAR APROBACIÓN (individual o masiva)
+     MODAL: RECHAZAR UN DÍA A BORDO (comentario obligatorio — por jornada).
+     El comentario lo ve el colaborador en esa jornada, en la app móvil.
 ============================================================= -->
-<div class="modal-overlay" id="modalAprobarGastos">
-  <div class="modal modal-lg">
+<div class="modal-overlay" id="modalRechazarDia">
+  <div class="modal modal-sm">
     <div class="modal-header">
-      <h2 class="modal-title" id="aprobarGastosTitulo">Aprobar reportes</h2>
-      <button class="modal-close" onclick="cerrarModal('modalAprobarGastos')">
+      <h2 class="modal-title">Rechazar día a bordo</h2>
+      <button class="modal-close" onclick="cerrarModal('modalRechazarDia')">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
       </button>
     </div>
     <div class="modal-body">
-      <p class="aprob-resumen" id="aprobarGastosResumen"></p>
-      <div class="table-wrap" style="margin-bottom:0">
-        <table class="data-table">
-          <thead><tr><th>Operador</th><th>Período</th><th>Días a Bordo</th></tr></thead>
-          <tbody id="tbodyAprobarGastos"></tbody>
-        </table>
+      <p class="aprob-resumen" id="rechazarDiaResumen"></p>
+      <div class="form-group-modal">
+        <label class="modal-label">Comentario del rechazo <span class="req">*</span></label>
+        <textarea class="modal-input" id="rechazarDiaComentario" rows="4" maxlength="300" placeholder="Explica por qué se rechaza este día. El colaborador lo verá en su jornada."></textarea>
       </div>
+      <!-- <p class="aprob-resumen" style="margin-top:8px;">Un día rechazado no se paga.</p> -->
     </div>
     <div class="modal-footer">
-      <button class="btn-cancelar" onclick="cerrarModal('modalAprobarGastos')">
+      <button class="btn-cancelar" onclick="cerrarModal('modalRechazarDia')">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
         Cancelar
       </button>
-      <button class="btn-guardar" id="btnConfirmarAprobacion" onclick="confirmarAprobacion()">
+      <button class="btn-guardar" onclick="confirmarRechazoDia()">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6 9 17l-5-5"/></svg>
-        Aprobar
+        Rechazar día
       </button>
     </div>
   </div>

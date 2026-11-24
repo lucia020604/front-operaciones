@@ -380,7 +380,7 @@ function asegurarReporteGasto(operadorUsuario, fechaReferenciaISO) {
 
     const fuente = tipo === 'Alimentos' ? DETALLE_ALIMENTOS_DEMO : tipo === 'Movilidad' ? DETALLE_MOVILIDAD_DEMO : DETALLE_DIAS_A_BORDO_DEMO;
     fuente[nuevoId] = {
-      numero: generarCodigoReporteGasto(tipo), fechaEmision: hoy, montoMaximo: montoMaximoPorTipo[tipo],
+      numero: generarCodigoReporteGasto(tipo), fechaEmision: null, montoMaximo: montoMaximoPorTipo[tipo],
       fechaInicio: fechaDesde, fechaFin: fechaHasta,
       grilla: [],
       firmaTrabajador: operadorUsuario,
@@ -448,6 +448,22 @@ function asegurarPeriodoGastoNombrado(fechaDesde, fechaHasta) {
     asegurarPeriodoGastoNombrado(g.fechaDesde, g.fechaHasta);
   });
 })();
+
+// Fecha de cierre (ISO) del período al que pertenece un día, SOLO si ese período
+// ya cerró (su fecha fin ya pasó); null si sigue abierto. Usa el período
+// configurado que contiene el día y, si no hay, la regla de períodos 10 → 09.
+function cierrePeriodoGastoDeFecha(fechaISO) {
+  const hoyISO = new Date().toISOString().slice(0, 10);
+  const p = PERIODOS_GASTOS_DEMO.find(x => fechaDDMMYYYYaISO(x.fechaInicio) <= fechaISO && fechaISO <= fechaDDMMYYYYaISO(x.fechaFin));
+  let finISO;
+  if (p) finISO = fechaDDMMYYYYaISO(p.fechaFin);
+  else {
+    const [a, m, d] = fechaISO.split('-').map(Number);
+    const fin = d >= 10 ? new Date(a, m, 9) : new Date(a, m - 1, 9); // día 9 del mes que cierra
+    finISO = `${fin.getFullYear()}-${String(fin.getMonth() + 1).padStart(2, '0')}-09`;
+  }
+  return finISO < hoyISO ? finISO : null;
+}
 
 function estadoPeriodoGasto(periodo) {
   const hoyISODato = new Date().toISOString().slice(0, 10);
@@ -818,6 +834,14 @@ function generarDiasABordoOperador(operadorUsuario, desdeISO, hastaISO) {
       const operaciones = (typeof obtenerOperacionesDeJornada === 'function') ? obtenerOperacionesDeJornada(operadorUsuario, fechaISO) : [];
       const jornada = (typeof obtenerJornadaPorFecha === 'function') ? obtenerJornadaPorFecha(operadorUsuario, fechaISO) : null;
       const codigoInfo = jornada ? obtenerOCrearCodigoReporteJornada('Días a Bordo', jornada.id) : null;
+      // Si el período del día ya CERRÓ y nadie lo revisó a mano, queda
+      // aprobado automáticamente (no se pierde el pago por falta de revisión).
+      let revision = jornada ? obtenerRevisionDiaABordo(jornada.id) : null;
+      if (jornada && !revision) {
+        const cierre = cierrePeriodoGastoDeFecha(fechaISO);
+        if (cierre) revision = { estado: 'Aprobado', automatico: true, por: 'Automático', fecha: fechaISOaDDMMYYYY(cierre), hora: '', comentario: '' };
+      }
+      const rechazado = !!revision && revision.estado === 'Rechazado';
 
       return {
         dia: diaSemana,
@@ -837,8 +861,14 @@ function generarDiasABordoOperador(operadorUsuario, desdeISO, hastaISO) {
         buque: operaciones.length ? operaciones.map(o => o.buque).join(' / ') : (buqueTexto || '—'),
         cliente: operaciones.length ? operaciones.map(o => o.cliente).join(' / ') : '—',
         detalle: montoCalc.tipo === 'feriadoEspecial' ? 'Feriado especial' : montoCalc.tipo === 'feriadoOficial' ? 'Feriado oficial' : montoCalc.tipo === 'domingo' ? 'Domingo laborado' : 'Inspección a bordo',
-        monto: montoCalc.monto,
-        pendiente: montoCalc.pendiente
+        // Revisión del supervisor (por jornada): un día RECHAZADO no se paga
+        // (monto 0; el original queda en montoOriginal) y lleva el comentario.
+        aprobacion: revision ? revision.estado : 'Pendiente',
+        revision,
+        comentarioRechazo: rechazado ? (revision.comentario || '') : '',
+        monto: rechazado ? 0 : montoCalc.monto,
+        montoOriginal: montoCalc.monto,
+        pendiente: rechazado ? false : montoCalc.pendiente
       };
     });
 }
@@ -852,10 +882,6 @@ function generarDiasABordoOperador(operadorUsuario, desdeISO, hastaISO) {
 function regenerarDiasABordo(id) {
   const detalle = DETALLE_DIAS_A_BORDO_DEMO[id];
   if (!detalle) return;
-  // Reporte aprobado = cerrado: ya no se regenera ni admite nuevos registros
-  // (queda congelado tal como estaba al aprobarse). Si se anula la
-  // aprobación, vuelve a regenerarse.
-  if (typeof aprobacionReporteGasto === 'function' && aprobacionReporteGasto(id)) return;
   if (!detalle.overrides) detalle.overrides = {};
 
   const desdeISO = fechaDDMMYYYYaISO(detalle.fechaInicio);
@@ -866,7 +892,8 @@ function regenerarDiasABordo(id) {
     .filter(f => !(detalle.overrides[f.fecha] && detalle.overrides[f.fecha].excluido))
     .map(f => {
       const ov = detalle.overrides[f.fecha];
-      return (ov && ov.monto !== undefined) ? { ...f, monto: ov.monto, pendiente: false } : f;
+      // Un día rechazado nunca se paga, aunque tenga un monto ajustado.
+      return (ov && ov.monto !== undefined && f.aprobacion !== 'Rechazado') ? { ...f, monto: ov.monto, pendiente: false } : f;
     });
 }
 
@@ -886,6 +913,7 @@ function calcularResumenDiasABordoOperador(operadorUsuario, desdeISO, hastaISO) 
     pendiente: false, buques: new Set(), pers: new Set()
   };
   dias.forEach(f => {
+    if (f.aprobacion === 'Rechazado') return; // día rechazado: no se paga ni se cuenta
     if (f.pendiente) r.pendiente = true;
     if (f.buque && f.buque !== '—') r.buques.add(f.buque);
     if (f.operacionPer && f.operacionPer !== '—') r.pers.add(f.operacionPer);
@@ -1249,51 +1277,80 @@ function obtenerReportesNoGeneradosOperador(usuario) {
 }
 
 // =================================================
-// APROBACIÓN DE REPORTES DE GASTOS OPERATIVOS
-// Solo se aprueba el reporte de DÍAS A BORDO de un período de un operador (con su id en
-// GASTOS_OPERATIVOS_DEMO): Alimentos y Movilidad no pasan por aprobación, y no todos los
-// operadores tienen Días a Bordo. Lo aprueba un usuario con el permiso "Autorizar" de
-// Precintos / Gastos Operativos, de uno en uno o varios a la vez. Sin aprobación está "Pendiente".
+// APROBACIÓN DE DÍAS A BORDO — POR REGISTRO (cada día laborado / jornada)
+// Solo Días a Bordo se revisa (Alimentos y Movilidad no pasan por aprobación).
+// El supervisor aprueba o rechaza CADA DÍA por separado, desde el Detalle de
+// Días a Bordo; también puede aprobar de golpe todos los días pendientes de
+// uno o varios operadores desde la grilla. Un día RECHAZADO no se paga (monto 0
+// en el Detalle, descargas y Resumen Total) y lleva un comentario obligatorio,
+// que la app móvil muestra en esa jornada (ver obtenerRechazoJornada en
+// data-movil.js, donde vive REVISIONES_DIAS_ABORDO_DEMO). Sin revisión = "Pendiente".
+// Lo hace un usuario con el permiso "Autorizar" de Precintos / Gastos Operativos.
 const TIPO_GASTO_APROBABLE = 'Días a Bordo';
 // =================================================
-const APROBACIONES_GASTOS_DEMO = tgCargarCatalogo('aprobacionesGastosData', {});
-function guardarAprobacionesGastos() { tgGuardarCatalogo('aprobacionesGastosData', APROBACIONES_GASTOS_DEMO); }
 
 function puedeAprobarGastos() {
   const sesion = typeof obtenerUsuarioActual === 'function' ? obtenerUsuarioActual() : null;
   return !!sesion && tienePermisoAccion(obtenerRolPorId(sesion.rolId), 'general', 'precintos', 'autorizar');
 }
 
-function aprobacionReporteGasto(reporteId) { return APROBACIONES_GASTOS_DEMO[reporteId] || null; }
-
-// Aprueba los reportes indicados (los que ya estaban aprobados se saltan). Devuelve cuántos aprobó.
-function aprobarReportesGasto(ids) {
-  if (!puedeAprobarGastos()) return 0;
+function revisionDeSesionGastos(estado, comentario) {
   const sesion = obtenerUsuarioActual();
   const ahora = new Date();
   const pad = n => String(n).padStart(2, '0');
+  return {
+    estado,
+    usuario: sesion.usuario,
+    por: `${sesion.nombre} ${sesion.apellido}`.trim(),
+    fecha: `${pad(ahora.getDate())}/${pad(ahora.getMonth() + 1)}/${ahora.getFullYear()}`,
+    hora: `${pad(ahora.getHours())}:${pad(ahora.getMinutes())}`,
+    comentario: comentario || ''
+  };
+}
+
+// Aprueba las jornadas indicadas (las ya revisadas se saltan). Devuelve cuántas aprobó.
+function aprobarDiasABordo(jornadaIds) {
+  if (!puedeAprobarGastos()) return 0;
   let n = 0;
-  ids.forEach(id => {
-    const reporte = GASTOS_OPERATIVOS_DEMO.find(g => g.id === id);
-    if (!reporte || reporte.tipo !== TIPO_GASTO_APROBABLE) return; // solo Días a Bordo
-    if (APROBACIONES_GASTOS_DEMO[id]) return;
-    regenerarDiasABordo(id); // última foto del reporte antes de cerrarlo
-    APROBACIONES_GASTOS_DEMO[id] = {
-      estado: 'Aprobado',
-      usuario: sesion.usuario,
-      aprobadoPor: `${sesion.nombre} ${sesion.apellido}`.trim(),
-      fecha: `${pad(ahora.getDate())}/${pad(ahora.getMonth() + 1)}/${ahora.getFullYear()}`,
-      hora: `${pad(ahora.getHours())}:${pad(ahora.getMinutes())}`
-    };
+  jornadaIds.forEach(id => {
+    if (!id || REVISIONES_DIAS_ABORDO_DEMO[id]) return;
+    REVISIONES_DIAS_ABORDO_DEMO[id] = revisionDeSesionGastos('Aprobado');
     n++;
   });
-  if (n) { guardarAprobacionesGastos(); guardarEstadoGastos(); }
+  if (n) guardarRevisionesDiasABordo();
   return n;
 }
 
-function anularAprobacionReporteGasto(reporteId) {
-  if (!puedeAprobarGastos() || !APROBACIONES_GASTOS_DEMO[reporteId]) return false;
-  delete APROBACIONES_GASTOS_DEMO[reporteId];
-  guardarAprobacionesGastos();
+// Rechaza UN día con su comentario (obligatorio). Devuelve true si lo registró.
+function rechazarDiaABordo(jornadaId, comentario) {
+  const texto = String(comentario || '').trim();
+  if (!puedeAprobarGastos() || !jornadaId || !texto) return false;
+  REVISIONES_DIAS_ABORDO_DEMO[jornadaId] = revisionDeSesionGastos('Rechazado', texto);
+  guardarRevisionesDiasABordo();
   return true;
 }
+
+// Deshace la revisión de un día (vuelve a Pendiente).
+function anularRevisionDiaABordo(jornadaId) {
+  if (!puedeAprobarGastos() || !REVISIONES_DIAS_ABORDO_DEMO[jornadaId]) return false;
+  delete REVISIONES_DIAS_ABORDO_DEMO[jornadaId];
+  guardarRevisionesDiasABordo();
+  return true;
+}
+
+// =================================================
+// EJEMPLOS de PERÍODOS ANTERIORES (Septiembre y Octubre 2026): crea los 3
+// reportes del período (Alimentos/Movilidad/Días a Bordo) de cada operador que
+// tiene Días a Bordo de ejemplo en esas fechas (ver GRP26000103-105 en
+// data-precintos.js). Corre una sola vez y no pisa nada existente.
+// =================================================
+(function sembrarPeriodosAnterioresDemo() {
+  const FLAG = 'seedPeriodosAnterioresV1';
+  try { if (localStorage.getItem(FLAG)) return; } catch (e) { return; }
+  if (typeof obtenerUsuarioPorNombre !== 'function' || typeof asegurarReporteGasto !== 'function') return;
+  [['e.allccaco', '2026-10-14'], ['r.bravo', '2026-09-15'], ['r.bravo', '2026-10-18'],
+   ['j.gomez', '2026-09-22'], ['j.gomez', '2026-10-27']].forEach(([usuario, fechaISO]) => {
+    if (obtenerUsuarioPorNombre(usuario)) asegurarReporteGasto(usuario, fechaISO);
+  });
+  try { localStorage.setItem(FLAG, '1'); } catch (e) { /* sin storage: se reintenta */ }
+})();

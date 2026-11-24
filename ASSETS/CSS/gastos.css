@@ -510,3 +510,59 @@
 
 /* Gastos Operativos: buscador más angosto para que los filtros (incl. Aprobación) entren en una sola fila. */
 #searchGastosOperativos { width: 230px; }
+
+/* Aprobación por día (Días a Bordo): rechazar, monto tachado y comentario */
+.btn-rechazar { background: #FEE2E2; color: #991B1B; }
+.btn-rechazar:hover { background: #FECACA; }
+
+/* Detalle de Días a Bordo: SOLO la columna "Aprobación" (estado a la izquierda,
+   acciones a la derecha, motivo del rechazo en una línea con tooltip). */
+#modalDetalleDiasABordo .col-revision { min-width: 120px; width: 120px; }
+#modalDetalleDiasABordo .col-revision-comentario { min-width: 180px; max-width: 200px; }
+#modalDetalleDiasABordo td.col-revision-comentario { white-space: normal; }
+.coment-celda { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.coment-texto { font-size: 12.5px; color: var(--black); word-break: break-word; }
+.coment-corto { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+.coment-toggle { font-size: 11.5px; font-weight: 600; color: var(--cyan-dark); text-decoration: none; }
+.coment-toggle:hover { text-decoration: underline; }
+#modalDetalleDiasABordo .col-revision-detalle { min-width: 130px; }
+.rev-persona { display: flex; flex-direction: column; line-height: 1.25; }
+.rev-persona-nombre { font-size: 12.5px; color: var(--black); font-weight: 500; }
+#modalDetalleDiasABordo td.col-revision, #modalDetalleDiasABordo td.col-revision-detalle { vertical-align: middle; white-space: nowrap; }
+.rev-fila { display: flex; align-items: center; gap: 8px; }
+.rechazo-motivo { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; flex-shrink: 0; cursor: help; }
+.rev-celda { display: flex; flex-direction: column; gap: 5px; min-width: 130px; }
+.rev-linea { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rev-linea .badge { white-space: nowrap; }
+.rev-acciones { display: inline-flex; gap: 6px; flex-shrink: 0; }
+.rev-acciones .btn-accion { width: 32px; height: 32px; border-radius: 9px; }
+.rev-acciones .btn-accion svg { width: 18px; height: 18px; }
+.rev-meta { font-size: 11px; color: var(--gray-500); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rechazo-comentario {
+  display: flex; align-items: center; gap: 6px;
+  padding: 5px 9px; border-radius: 8px;
+  background: #FEF2F2; border: 1px solid #FECACA; color: #991B1B;
+  font-size: 11.5px; cursor: help; max-width: 220px;
+}
+.rechazo-comentario svg { flex-shrink: 0; }
+.rechazo-texto { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+/* Tooltip del comentario de rechazo (posición fija: la tabla recorta overflow) */
+.rechazo-tooltip {
+  display: none; position: fixed; z-index: 10000;
+  max-width: 300px; padding: 9px 12px; border-radius: 10px;
+  background: var(--black); color: var(--white);
+  font-size: 12px; line-height: 1.45; font-weight: 500;
+  box-shadow: 0 8px 24px rgba(0,0,0,.25);
+  pointer-events: none; white-space: normal; word-break: break-word;
+}
+
+/* Grilla principal: rango de fechas del período y conteo de la revisión */
+.rango-fechas-cell { white-space: nowrap; color: var(--gray-700); }
+.aprob-cuenta-no { color: #991B1B; font-weight: 600; font-size: 11px; }
+
+/* Resumen simple de la revisión de Días a Bordo (modal "Ver") */
+.rev-resumen { font-size: 12px; color: var(--gray-500); }
+.rev-resumen-ok { color: #166534; font-weight: 600; }
+.rev-resumen-no { color: #991B1B; font-weight: 600; }
+.rev-resumen-pend { color: #B45309; font-weight: 700; }

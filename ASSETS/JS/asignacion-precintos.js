@@ -853,3 +853,111 @@ function guardarAsignacionPrecintos() {
   mostrarModalGuardado(modo, mensaje, () => renderTablaAsignacionPrecintos());
 }
 
+
+
+/* =================================================
+   DESCARGA EXCEL — PRECINTOS ASIGNADOS (una sola hoja)
+   Sin argumento: todas las asignaciones que muestra la grilla (respeta los
+   filtros). Con id: solo esa asignación (ícono de descarga de la fila).
+   Los precintos salen igual que en "Ver detalle": los agregados como rango
+   se muestran como "A-0301 al A-0303 (3)" y los agregados de a uno, uno por
+   línea. Logo de Intertek a la izquierda, título y encabezado amarillo como
+   la planilla de Gastos.
+================================================= */
+function filasExcelAsignaciones(asignaciones) {
+  const filas = [];
+  asignaciones.forEach(a => {
+    agruparPrecintosPorOrigen(a.precintos, a.rangos || []).forEach(sub => {
+      filas.push({
+        fecha: a.fecha,
+        asignadoPor: nombreColaborador(a.entregadoPor),
+        inspector: nombreColaborador(a.recibidoPor),
+        precintos: sub.texto, material: sub.material, cantidad: sub.cantidad,
+        orden: numeroDePrecinto(sub.precintos[0])
+      });
+    });
+  });
+  return filas.sort((x, y) =>
+    x.inspector.localeCompare(y.inspector) ||
+    fechaDDMMYYYYaISO(x.fecha).localeCompare(fechaDDMMYYYYaISO(y.fecha)) ||
+    x.material.localeCompare(y.material) || x.orden - y.orden);
+}
+
+async function descargarExcelAsignaciones(idAsignacion) {
+  const asignaciones = idAsignacion
+    ? [obtenerAsignacionPorId(idAsignacion)].filter(Boolean)
+    : filasAsignacionPrecintosFiltradas();
+
+  if (!asignaciones.length) { mostrarToast('No hay asignaciones para descargar con los filtros aplicados.'); return; }
+  if (typeof ExcelJS === 'undefined') { mostrarToast('No se pudo cargar el generador de Excel. Revisa tu conexión.'); return; }
+
+  const filas = filasExcelAsignaciones(asignaciones);
+  const inspectores = new Set(filas.map(f => f.inspector));
+
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Precintos Asignados');
+  const borde = { style: 'thin', color: { argb: 'FFBBBBBB' } };
+  const bordes = { top: borde, left: borde, bottom: borde, right: borde };
+  const amarillo = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFC000' } };
+
+  sheet.columns = [{ width: 18 }, { width: 28 }, { width: 28 }, { width: 38 }, { width: 22 }, { width: 12 }];
+
+  // Logo a la izquierda (proporción real 3:2, mismo tamaño que en Gastos)
+  sheet.getRow(2).height = 92;
+  const logoId = workbook.addImage({ base64: LOGO_INTERTEK_BASE64, extension: 'png' });
+  sheet.addImage(logoId, { tl: { col: 0, row: 1.05 }, ext: { width: 180, height: 120 } });
+
+  // Título
+  sheet.mergeCells(3, 1, 3, 6);
+  const titulo = sheet.getCell(3, 1);
+  titulo.value = 'PRECINTOS ASIGNADOS';
+  titulo.font = { bold: true, size: 14 };
+  titulo.alignment = { horizontal: 'center', vertical: 'middle' };
+  sheet.getRow(3).height = 26;
+
+  // Encabezado de la tabla
+  const filaCab = 5;
+  ['FECHA DE ASIGNACIÓN', 'ASIGNADO POR', 'INSPECTOR', 'PRECINTOS', 'MATERIAL', 'CANTIDAD'].forEach((t, i) => {
+    const c = sheet.getCell(filaCab, i + 1);
+    c.value = t;
+    c.font = { bold: true, size: 10 };
+    c.fill = amarillo;
+    c.border = bordes;
+    c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  });
+  sheet.getRow(filaCab).height = 22;
+
+  filas.forEach((f, idx) => {
+    const r = filaCab + 1 + idx;
+    [f.fecha, f.asignadoPor, f.inspector, f.precintos, f.material, f.cantidad].forEach((v, i) => {
+      const c = sheet.getCell(r, i + 1);
+      c.value = v;
+      c.font = { size: 10 };
+      c.border = bordes;
+      c.alignment = { vertical: 'middle', horizontal: (i === 0 || i === 5) ? 'center' : 'left', wrapText: true };
+    });
+  });
+
+  // Total
+  const rt = filaCab + 1 + filas.length;
+  sheet.mergeCells(rt, 1, rt, 5);
+  const lt = sheet.getCell(rt, 1);
+  lt.value = 'TOTAL';
+  const ct = sheet.getCell(rt, 6);
+  ct.value = filas.reduce((s, f) => s + f.cantidad, 0);
+  [lt, ct].forEach(c => { c.font = { bold: true, size: 10 }; c.fill = amarillo; c.border = bordes; c.alignment = { horizontal: c.col === 6 ? 'center' : 'right', vertical: 'middle' }; });
+  for (let col = 2; col <= 5; col++) { const c = sheet.getCell(rt, col); c.fill = amarillo; c.border = bordes; }
+
+  const buffer = await workbook.xlsx.writeBuffer();
+  const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const hoy = fechaISOaDDMMYYYY(new Date().toISOString().slice(0, 10)).replace(/\//g, '');
+  const sufijo = idAsignacion ? asignaciones[0].codigo : (inspectores.size === 1 ? [...inspectores][0].replace(/\s+/g, '-') : 'general');
+  a.href = url;
+  a.download = `Precintos-Asignados-${sufijo}-${hoy}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}

@@ -106,6 +106,7 @@ function prepararDescargaGastos({ usuario, tipo, desde, hasta }) {
     detalle.grilla.forEach(fila => {
       const fechaISO = fechaDDMMYYYYaISO(fila.fecha);
       if (fechaISO < desde || fechaISO > hasta) return;
+      if (fila.aprobacion === 'Rechazado') return; // día a bordo rechazado: no se paga
       filas.push(fila);
       reportesConDatos.add(g);
     });
@@ -126,7 +127,14 @@ function prepararDescargaGastos({ usuario, tipo, desde, hasta }) {
     ? `Días a Bordo del ${fechaISOaDDMMYYYY(desde)} al ${fechaISOaDDMMYYYY(hasta)}`
     : `PLANILLA DE GASTO DE ${tipo.toUpperCase()} - TRABAJADOR`;
 
-  return { usuario, tipo, desde, hasta, columnas, campoTotal, filas, colaborador, nombreCompleto, area, numero, totalGeneral, tituloTipo };
+  // Fecha de emisión: se fija en la PRIMERA descarga del reporte y no cambia en
+  // las siguientes. Si ya tiene una, se usa esa; si no, es la de esta descarga
+  // (se guarda recién cuando la descarga se completa, ver confirmarFechaEmisionGastos).
+  const idsReportes = [...reportesConDatos].map(g => g.id);
+  const yaEmitida = idsReportes.map(id => obtenerDetalleGastoPorTipo(tipo, id)?.fechaEmision).find(Boolean);
+  const fechaEmision = yaEmitida || fechaHoraActualGastos();
+
+  return { usuario, tipo, desde, hasta, columnas, campoTotal, filas, colaborador, nombreCompleto, area, numero, totalGeneral, tituloTipo, fechaEmision, idsReportes, emisionNueva: !yaEmitida };
 }
 
 /* =================================================
@@ -203,7 +211,7 @@ function construirHojaExcelAlimentosMovilidad(sheet, d) {
   celdaExcelGastos(sheet, f, 2, EMPRESA_GASTOS.ruc, { fill: EXCEL_COLOR_CREAM });
   celdaExcelGastos(sheet, f, 5, 'Fecha de emisión:', { bold: true, align: 'center' });
   sheet.mergeCells(f, 6, f, ncol);
-  celdaExcelGastos(sheet, f, 6, fechaHoraActualGastos(), { fill: EXCEL_COLOR_CREAM, align: 'center' });
+  celdaExcelGastos(sheet, f, 6, d.fechaEmision, { fill: EXCEL_COLOR_CREAM, align: 'center' });
   f++;
 
   sheet.mergeCells(f, 2, f, 4);
@@ -405,7 +413,7 @@ function construirHTMLReporteGastos(d, modoExcel) {
     ? `<table class="info-tabla"><tr><th style="width:90px;">NOMBRE:</th><td colspan="8">${nombreCompleto}</td></tr></table>`
     : `<table class="info-tabla">
         <tr><th>Razón social:</th><td colspan="3">${EMPRESA_GASTOS.razonSocial.toUpperCase()}</td><th>N° de Registro</th><td colspan="3">${numero}</td></tr>
-        <tr><th>RUC :</th><td colspan="3">${EMPRESA_GASTOS.ruc}</td><th>Fecha de emisión:</th><td colspan="3">${fechaHoraActualGastos()}</td></tr>
+        <tr><th>RUC :</th><td colspan="3">${EMPRESA_GASTOS.ruc}</td><th>Fecha de emisión:</th><td colspan="3">${d.fechaEmision}</td></tr>
         <tr><th>Nombres y apellidos</th><td colspan="3">${nombreCompleto}</td><th>Centro de costo:</th><td colspan="3">${CENTRO_COSTO_GASTOS}</td></tr>
         <tr><th>Cargo</th><td>${colaborador.cargo || '—'}</td><th>Doc. Identidad:</th><td>${colaborador.docIdentidad || '—'}</td><th>Área:</th><td colspan="3">${area}</td></tr>
       </table>
@@ -530,6 +538,17 @@ Object.keys(ULTIMA_DESCARGA_GASTOS).forEach(clave => {
   }
 });
 
+// Deja guardada la fecha de emisión de los reportes que se acaban de descargar
+// por primera vez (los que ya tenían una no se tocan).
+function confirmarFechaEmisionGastos(d) {
+  if (!d || !d.emisionNueva) return;
+  d.idsReportes.forEach(id => {
+    const detalle = obtenerDetalleGastoPorTipo(d.tipo, id);
+    if (detalle && !detalle.fechaEmision) detalle.fechaEmision = d.fechaEmision;
+  });
+  if (typeof guardarEstadoGastos === 'function') guardarEstadoGastos();
+}
+
 function registrarUltimaDescargaGastos(usuario, tipo, desde, hasta) {
   const sesion = obtenerUsuarioActual();
   ULTIMA_DESCARGA_GASTOS[claveUltimaDescargaGastos(usuario, tipo)] = {
@@ -564,3 +583,24 @@ function textoUltimaDescargaGastosOperador(usuario) {
   const porTexto = registros[0].por ? ` por ${nombreColaboradorGastos(registros[0].por)}` : '';
   return `${f.toLocaleDateString('es-PE')} ${f.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' })}${porTexto}`;
 }
+
+
+// Migración (una vez): la fecha de emisión se fija en la PRIMERA descarga. Los
+// reportes que ya traían una fecha puesta al crearlos pero nunca se descargaron
+// (no hay descarga registrada del operador+tipo que cubra su período) vuelven a
+// "sin fecha de emisión"; los que sí se descargaron conservan la suya.
+(function migrarFechaEmisionPrimeraDescarga() {
+  const FLAG = 'migFechaEmisionPrimeraDescargaV1';
+  try { if (localStorage.getItem(FLAG)) return; } catch (e) { return; }
+  if (typeof GASTOS_OPERATIVOS_DEMO === 'undefined' || typeof obtenerDetalleGastoPorTipo !== 'function') return;
+  GASTOS_OPERATIVOS_DEMO.forEach(g => {
+    const detalle = obtenerDetalleGastoPorTipo(g.tipo, g.id);
+    if (!detalle || !detalle.fechaEmision) return;
+    const reg = ULTIMA_DESCARGA_GASTOS[claveUltimaDescargaGastos(detalle.firmaTrabajador, g.tipo)];
+    const inicio = fechaDDMMYYYYaISO(g.fechaDesde), fin = fechaDDMMYYYYaISO(g.fechaHasta);
+    const descargado = !!reg && !!reg.desde && !!reg.hasta && reg.desde <= fin && reg.hasta >= inicio;
+    if (!descargado) detalle.fechaEmision = null;
+  });
+  if (typeof guardarEstadoGastos === 'function') guardarEstadoGastos();
+  try { localStorage.setItem(FLAG, '1'); } catch (e) { /* sin storage: se reintenta */ }
+})();

@@ -1056,3 +1056,7 @@
 }
 .cp-chip-gris { color: var(--gray-500, #6B7280); }
 .cp-chip strong { font-weight: 700; }
+
+/* Registro de Control: solo se descarga con un material elegido */
+#btnDescargarRegistroControl:disabled { opacity: .45; cursor: not-allowed; }
+#btnDescargarRegistroControl:disabled:hover { background: var(--yellow); }

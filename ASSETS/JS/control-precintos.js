@@ -1240,7 +1240,16 @@ function cambiarApartadoConfiguracion(apartado) {
   if (apartado === 'periodos') renderTablaPeriodosGastos();
 }
 
+// Lista desplegable de años: del año actual a 5 años adelante.
+function poblarAniosPeriodos() {
+  const sel = document.getElementById('nuevoPeriodoAnio');
+  if (!sel || sel.options.length > 1) return;
+  const actual = new Date().getFullYear();
+  for (let a = actual; a <= actual + 5; a++) sel.add(new Option(a, a));
+}
+
 function renderTablaPeriodosGastos() {
+  poblarAniosPeriodos();
   const tbody = document.getElementById('tbodyPeriodosGastos');
   if (!tbody) return;
   // Descendente (el más reciente primero) — mismo criterio que el resto
@@ -1253,6 +1262,7 @@ function renderTablaPeriodosGastos() {
   tbody.innerHTML = lista.map(p => {
     const estado = estadoPeriodoGasto(p);
     const claseBadge = estado === 'Registrado' || estado === 'Abierto' ? 'badge-vigente' : 'badge-gris';
+    const bloqueo = motivoBloqueoPeriodoGasto(p);
     return `
     <tr>
       <td>${p.nombre}</td>
@@ -1260,7 +1270,7 @@ function renderTablaPeriodosGastos() {
       <td>${p.fechaFin}</td>
       <td><span class="badge ${claseBadge}"><span class="badge-dot"></span>${estado}</span></td>
       <td class="opciones">
-        <button class="btn-accion btn-eliminar" title="Eliminar" onclick="eliminarPeriodoGasto(${p.id})">
+        <button class="btn-accion btn-eliminar" ${bloqueo ? `disabled title="${bloqueo}"` : 'title="Eliminar"'} onclick="eliminarPeriodoGasto(${p.id})">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
         </button>
       </td>
@@ -1268,30 +1278,61 @@ function renderTablaPeriodosGastos() {
   }).join('');
 }
 
-function crearPeriodoGasto() {
-  const nombreInput = document.getElementById('nuevoPeriodoNombre');
-  const inicioInput = document.getElementById('nuevoPeriodoInicio');
-  const finInput = document.getElementById('nuevoPeriodoFin');
-  const nombre = nombreInput.value.trim();
-  if (!nombre) { mostrarErrorCampo(nombreInput, 'Ingresa un nombre'); return; }
-  if (!inicioInput.value || !finInput.value) { mostrarToast('Selecciona fecha de inicio y fin.'); return; }
-  if (finInput.value < inicioInput.value) { mostrarErrorCampo(finInput, 'Debe ser posterior a la fecha de inicio'); return; }
-
-  const nuevoId = (Math.max(0, ...PERIODOS_GASTOS_DEMO.map(p => p.id)) || 0) + 1;
-  PERIODOS_GASTOS_DEMO.push({
-    id: nuevoId, nombre,
-    fechaInicio: fechaISOaDDMMYYYY(inicioInput.value),
-    fechaFin: fechaISOaDDMMYYYY(finInput.value)
+// Los períodos se crean por año: 12 períodos, cada uno del día 10 de un mes al
+// día 9 del siguiente (mismo criterio de siempre), nombrados con el mes en que
+// empiezan: "Período <Mes> <Año>". Los que ya existen (misma fecha de inicio y
+// fin) se omiten, así volver a crear un año no duplica nada.
+// El día de inicio y el de fin son los mismos para todos los períodos del año
+// (por defecto 10 → 9; el fin cae en el mes siguiente).
+function periodosDelAnio(anio, diaInicio, diaFin) {
+  const pad = n => String(n).padStart(2, '0');
+  return MESES_CAP_PERIODO.map((mes, i) => {
+    const sigMes = i === 11 ? 1 : i + 2;
+    const sigAnio = i === 11 ? anio + 1 : anio;
+    return { nombre: `Período ${mes} ${anio}`, fechaInicio: `${pad(diaInicio)}/${pad(i + 1)}/${anio}`, fechaFin: `${pad(diaFin)}/${pad(sigMes)}/${sigAnio}` };
   });
+}
+
+// Un período cerrado o en curso ya no se puede modificar (ni eliminar).
+function motivoBloqueoPeriodoGasto(p) {
+  const hoy = new Date().toISOString().slice(0, 10);
+  const ini = fechaDDMMYYYYaISO(p.fechaInicio), fin = fechaDDMMYYYYaISO(p.fechaFin);
+  if (fin < hoy) return 'Período cerrado: no se puede eliminar';
+  if (ini <= hoy) return 'Período en curso: no se puede editar ni eliminar';
+  return '';
+}
+
+function crearPeriodoGasto() {
+  const anioInput = document.getElementById('nuevoPeriodoAnio');
+  const anio = parseInt(anioInput.value, 10);
+  if (!anio) { mostrarErrorCampo(anioInput, 'Selecciona un año'); return; }
+
+  const diaIni = document.getElementById('nuevoPeriodoDiaInicio');
+  const diaFin = document.getElementById('nuevoPeriodoDiaFin');
+  const dI = parseInt(diaIni.value, 10), dF = parseInt(diaFin.value, 10);
+  if (!(dI >= 1 && dI <= 28)) { mostrarErrorCampo(diaIni, 'Día entre 1 y 28'); return; }
+  if (!(dF >= 1 && dF <= 28)) { mostrarErrorCampo(diaFin, 'Día entre 1 y 28'); return; }
+
+  let nuevoId = Math.max(0, ...PERIODOS_GASTOS_DEMO.map(p => p.id)) || 0;
+  let creados = 0;
+  periodosDelAnio(anio, dI, dF).forEach(p => {
+    if (PERIODOS_GASTOS_DEMO.some(x => x.fechaInicio === p.fechaInicio && x.fechaFin === p.fechaFin)) return;
+    PERIODOS_GASTOS_DEMO.push({ id: ++nuevoId, ...p });
+    creados++;
+  });
+  if (!creados) { mostrarToast(`Los 12 períodos de ${anio} ya existen.`); return; }
   guardarPeriodosGastos();
-  nombreInput.value = ''; inicioInput.value = ''; finInput.value = '';
+  anioInput.value = '';
   renderTablaPeriodosGastos();
   poblarSelectPeriodos('filterPeriodoControl');
   poblarSelectPeriodos('filterPeriodoHistorialMaterial');
-  mostrarToast('Período creado correctamente.');
+  mostrarToast(creados === 12 ? `Se crearon los 12 períodos de ${anio}.` : `Se crearon ${creados} períodos de ${anio} (los demás ya existían).`);
 }
 
 function eliminarPeriodoGasto(id) {
+  const per = PERIODOS_GASTOS_DEMO.find(p => p.id === id);
+  const motivo = per && motivoBloqueoPeriodoGasto(per);
+  if (motivo) { mostrarToast(motivo + '.'); return; }
   confirmarAccion('¿Eliminar este período? Esta acción no se puede deshacer.', () => {
     const idx = PERIODOS_GASTOS_DEMO.findIndex(p => p.id === id);
     if (idx !== -1) PERIODOS_GASTOS_DEMO.splice(idx, 1);

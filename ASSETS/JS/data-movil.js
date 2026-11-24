@@ -219,6 +219,80 @@ const OPERACIONES_ASIGNADAS_MOVIL_DEMO = [
 const JORNADAS_MOVIL_DEMO = tgCargarCatalogo('jornadasMovilData', {});
 function guardarJornadasMovil() { tgGuardarCatalogo('jornadasMovilData', JORNADAS_MOVIL_DEMO); }
 
+// Revisión (aprobación/rechazo) de cada DÍA A BORDO — una por jornada, no por
+// reporte: cada día laborado se aprueba o rechaza por separado desde la web
+// (Registro de Gastos Operativos > Detalle de Días a Bordo). Un día rechazado
+// NO se paga y exige un comentario, que la app móvil le muestra al colaborador
+// en esa jornada. Clave = id de la jornada (JORNADAS_MOVIL_DEMO).
+// Forma: { estado:'Aprobado'|'Rechazado', usuario, por, fecha, hora, comentario }.
+const REVISIONES_DIAS_ABORDO_DEMO = tgCargarCatalogo('revisionesDiasABordoData', {});
+function guardarRevisionesDiasABordo() { tgGuardarCatalogo('revisionesDiasABordoData', REVISIONES_DIAS_ABORDO_DEMO); }
+
+// EJEMPLO del período actual (Noviembre 2026): e.allccaco ya tiene un día
+// aprobado y uno rechazado (con comentario) a mano; los otros 2 quedan
+// pendientes. Corre una sola vez y nunca pisa una revisión existente.
+(function sembrarRevisionesPeriodoActualDemo() {
+  const FLAG = 'seedRevisionesPeriodoActualV1';
+  try { if (localStorage.getItem(FLAG)) return; } catch (e) { return; }
+  const base = { usuario: 'j.torres', por: 'Juan Torres', hora: '09:15' };
+  if (!REVISIONES_DIAS_ABORDO_DEMO['e.allccaco_2026-11-10']) {
+    REVISIONES_DIAS_ABORDO_DEMO['e.allccaco_2026-11-10'] = { ...base, estado: 'Aprobado', fecha: '24/11/2026', comentario: '' };
+  }
+  if (!REVISIONES_DIAS_ABORDO_DEMO['e.allccaco_2026-11-11']) {
+    REVISIONES_DIAS_ABORDO_DEMO['e.allccaco_2026-11-11'] = { ...base, estado: 'Rechazado', fecha: '24/11/2026',
+      comentario: 'La jornada no coincide con la operación asignada para ese día. Corrige el registro o comunícate con tu supervisor.' };
+  }
+  guardarRevisionesDiasABordo();
+  try { localStorage.setItem(FLAG, '1'); } catch (e) { /* sin storage: se reintenta */ }
+})();
+
+// Más ejemplos del período actual: r.bravo con sus 3 días ya revisados (2
+// aprobados y 1 rechazado) → queda "Revisado"; j.gomez sin ninguna revisión.
+// Revisiones manuales de ejemplo en períodos ANTERIORES (ya cerrados): el resto
+// de sus días queda aprobado automáticamente al cierre.
+(function sembrarRevisionesPeriodosAnterioresV1() {
+  const FLAG = 'seedRevisionesPeriodosAnterioresV1';
+  try { if (localStorage.getItem(FLAG)) return; } catch (e) { return; }
+  const base = { usuario: 'j.torres', por: 'Juan Torres', fecha: '10/11/2026', hora: '11:30' };
+  const poner = (id, datos) => { if (!REVISIONES_DIAS_ABORDO_DEMO[id]) REVISIONES_DIAS_ABORDO_DEMO[id] = { ...base, ...datos }; };
+  poner('e.allccaco_2026-10-21', { estado: 'Rechazado', comentario: 'El día excede la jornada permitida y no corresponde pago adicional.' });
+  poner('r.bravo_2026-10-18', { estado: 'Aprobado', comentario: '' });
+  poner('r.bravo_2026-10-19', { estado: 'Rechazado', comentario: 'Operación cancelada por el cliente; el día no se laboró a bordo.' });
+  guardarRevisionesDiasABordo();
+  try { localStorage.setItem(FLAG, '1'); } catch (e) { /* sin storage: se reintenta */ }
+})();
+
+(function sembrarRevisionesPeriodoActualV2() {
+  const FLAG = 'seedRevisionesPeriodoActualV2';
+  try { if (localStorage.getItem(FLAG)) return; } catch (e) { return; }
+  const base = { usuario: 'j.torres', por: 'Juan Torres', hora: '10:05', fecha: '24/11/2026' };
+  const poner = (id, datos) => { if (!REVISIONES_DIAS_ABORDO_DEMO[id]) REVISIONES_DIAS_ABORDO_DEMO[id] = { ...base, ...datos }; };
+  poner('r.bravo_2026-11-10', { estado: 'Aprobado', comentario: '' });
+  poner('r.bravo_2026-11-11', { estado: 'Aprobado', comentario: '' });
+  poner('r.bravo_2026-11-12', { estado: 'Rechazado', comentario: 'No hay operación de buque registrada ese día.' });
+  guardarRevisionesDiasABordo();
+  try { localStorage.setItem(FLAG, '1'); } catch (e) { /* sin storage: se reintenta */ }
+})();
+
+// Revisión de la jornada (o null si sigue pendiente).
+function obtenerRevisionDiaABordo(jornadaId) {
+  return (jornadaId && REVISIONES_DIAS_ABORDO_DEMO[jornadaId]) || null;
+}
+
+// Para la app móvil: si el supervisor rechazó el Día a Bordo de esta jornada,
+// devuelve { comentario, por, fecha, hora } para mostrárselo al colaborador;
+// null si no está rechazada. Se puede llamar con el id de la jornada o con
+// (usuario, fechaISO).
+function obtenerRechazoJornada(jornadaIdOUsuario, fechaISO) {
+  const jornadaId = fechaISO
+    ? (obtenerJornadaPorFecha(jornadaIdOUsuario, fechaISO) || {}).id
+    : jornadaIdOUsuario;
+  const rev = obtenerRevisionDiaABordo(jornadaId);
+  return rev && rev.estado === 'Rechazado'
+    ? { comentario: rev.comentario, por: rev.por, fecha: rev.fecha, hora: rev.hora }
+    : null;
+}
+
 // Parámetros configurables de Jornada/Gastos que antes no existían en
 // ninguna parte (Configuración de Gastos, web, es quien los edita) — ver
 // PROMPT_GASTOS_JORNADA_SPRINT4 §1/§3/§5.

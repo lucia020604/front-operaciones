@@ -47,7 +47,7 @@ const CONFIG_TIPO_GASTO = {
     // Detalle web, NUNCA en la descarga (el reporte PDF/Excel se mantiene
     // tal cual, ver tablaDiasABordoHTML/construirHojaExcelDiasABordo en
     // descarga-gastos.js, que no leen lugarInicioJornada/lugarFinJornada).
-    columnas: ['dia', 'fecha', 'lugar', 'operacion', 'operacionPer', 'buque', 'detalle', 'monto', 'ubicacionJornadaCol', 'codigoCol'],
+    columnas: ['dia', 'fecha', 'lugar', 'operacion', 'operacionPer', 'buque', 'detalle', 'monto', 'ubicacionJornadaCol', 'codigoCol', 'revisionCol', 'revisionDetalleCol', 'comentarioRevisionCol'],
     campoMonto: 'monto', tieneBaseLegal: false, tieneEvidencia: false, tbody: 'tbodyDiasBordoGrilla'
   }
 };
@@ -83,7 +83,7 @@ function abrirDetalleGasto(id) {
   // el documento impreso/descargado, ver descargarReporteGasto) — acá basta
   // con el N° en el título, mismo patrón que "Generar Registro de Precintos".
   document.getElementById(`${p}Numero`).textContent = `— ${detalle.numero}`;
-  document.getElementById(`${p}FechaEmision`).textContent = detalle.fechaEmision;
+  document.getElementById(`${p}FechaEmision`).textContent = detalle.fechaEmision || '';
   document.getElementById(`${p}Colaborador`).textContent = `${gasto.nombre} ${gasto.apellido}`;
   document.getElementById(`${p}Cargo`).textContent = colaborador.cargo || '—';
   document.getElementById(`${p}DocIdentidad`).textContent = colaborador.docIdentidad || '—';
@@ -178,6 +178,12 @@ function renderGrillaDetalleGasto(tipo, detalle) {
     ? detalle.grilla.map((fila, i) => `
       <tr>
         ${cfg.columnas.map(col => {
+          if (esDiasABordo && col === cfg.campoMonto && fila.aprobacion === 'Rechazado') {
+            return `<td>S/ 0.00</td>`; // día rechazado: no se paga
+          }
+          if (col === 'revisionCol') return `<td class="col-revision">${celdaRevisionDiaABordo(fila)}</td>`;
+          if (col === 'comentarioRevisionCol') return `<td class="col-revision-comentario">${celdaComentarioRevision(fila)}</td>`;
+          if (col === 'revisionDetalleCol') return `<td class="col-revision-detalle">${celdaDetalleRevisionDiaABordo(fila)}</td>`;
           if (esDiasABordo && col === cfg.campoMonto && fila.pendiente) {
             return `<td><span class="badge badge-por-vencer" title="Falta registrar el tipo de cambio de este Feriado especial en Configuración">Pendiente tipo de cambio</span></td>`;
           }
@@ -192,6 +198,149 @@ function renderGrillaDetalleGasto(tipo, detalle) {
         ${cfg.tieneEvidencia ? `<td>${celdaEvidenciaGasto(tipo, i, fila)}</td>` : ''}
       </tr>`).join('')
     : `<tr><td colspan="${colspanVacio}" class="submodulo-tabla-vacio">${esDiasABordo ? 'Este operador no tuvo operaciones en el período.' : 'Aún no hay gastos reportados por el colaborador.'}</td></tr>`;
+}
+
+/* =================================================
+   APROBACIÓN POR DÍA (jornada) — Días a Bordo
+   Cada fila se aprueba o rechaza sola. Rechazar exige comentario y deja el día
+   sin pago; el comentario se le muestra al colaborador en el móvil.
+================================================= */
+function escaparHTMLGasto(t) {
+  return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// Celda "Aprobación" compacta (una sola columna angosta): estado + acciones en
+// la primera línea, quién/cuándo en la segunda y, si fue rechazado, el motivo
+// en UNA línea con puntos suspensivos — el texto completo sale en un tooltip
+// al pasar el mouse (ver activarTooltipsRechazo), así un comentario largo no
+// agranda la fila.
+function celdaRevisionDiaABordo(fila) {
+  const puede = puedeAprobarGastos();
+  const id = fila.jornadaId;
+  const rev = fila.revision;
+  const ic = {
+    ok: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M20 6 9 17l-5-5"/></svg>',
+    no: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
+    msg: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>'
+  };
+
+  if (!id) return '—';
+  if (rev && rev.estado === 'Aprobado') {
+    return `<div class="rev-celda"><div class="rev-linea"><span class="badge badge-vigente"><span class="badge-dot"></span>Aprobado</span></div></div>`;
+  }
+  if (rev && rev.estado === 'Rechazado') {
+    return `<div class="rev-celda"><div class="rev-linea"><span class="badge badge-inactivo"><span class="badge-dot"></span>Rechazado</span></div></div>`;
+  }
+  const botones = puede
+    ? `<span class="rev-acciones"><button type="button" class="btn-accion btn-aprobar" title="Aprobar este día" onclick="aprobarDiaDetalle('${id}')">${ic.ok}</button>
+       <button type="button" class="btn-accion btn-rechazar" title="Rechazar este día" onclick="abrirRechazarDia('${id}')">${ic.no}</button></span>`
+    : '';
+  return `<div class="rev-celda"><div class="rev-linea"><span class="badge badge-gris"><span class="badge-dot"></span>Pendiente</span></div></div>`;
+}
+
+// Segunda columna: quién y cuándo revisó y, si fue rechazado, el motivo en una
+// línea con tooltip.
+function celdaDetalleRevisionDiaABordo(fila) {
+  const rev = fila.revision;
+  if (!fila.jornadaId) return '<span class="rev-meta">—</span>';
+  if (!rev) {
+    if (!puedeAprobarGastos()) return '<span class="rev-meta">—</span>';
+    const id = fila.jornadaId;
+    return `<span class="rev-acciones"><button type="button" class="btn-accion btn-aprobar" title="Aprobar este día" onclick="aprobarDiaDetalle('${id}')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M20 6 9 17l-5-5"/></svg></button>
+      <button type="button" class="btn-accion btn-rechazar" title="Rechazar este día" onclick="abrirRechazarDia('${id}')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></span>`;
+  }
+  const quien = rev.automatico ? 'Automático (cierre)' : escaparHTMLGasto(rev.por);
+  return `<div class="rev-persona"><span class="rev-persona-nombre">${quien}</span><small class="rev-meta">${rev.fecha}</small></div>`;
+  const msg = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
+  return `<div class="rev-fila"><small class="rev-meta">${quien}</small>
+    <span class="rechazo-comentario rechazo-motivo" data-tip="${escaparHTMLGasto(rev.comentario)}">${msg}Motivo</span></div>`;
+}
+
+// Tercera columna: motivo del rechazo (una línea, tooltip con el texto completo).
+function celdaComentarioRevision(fila) {
+  const rev = fila.revision;
+  if (!rev || rev.estado !== 'Rechazado' || !rev.comentario) return '<span class="rev-meta">—</span>';
+  const texto = escaparHTMLGasto(rev.comentario);
+  if (rev.comentario.length <= 30) return `<span class="coment-texto">${texto}</span>`;
+  return `<div class="coment-celda"><span class="coment-texto coment-corto">${texto}</span>
+    <a href="#" class="coment-toggle" onclick="return alternarComentarioRevision(this)">Ver más</a></div>`;
+}
+
+// "Ver más / Ver menos": expande el comentario completo dentro de la celda.
+function alternarComentarioRevision(a) {
+  const texto = a.parentElement.querySelector('.coment-texto');
+  const abierto = texto.classList.toggle('coment-corto') === false;
+  a.textContent = abierto ? 'Ver menos' : 'Ver más';
+  return false;
+}
+
+// Tooltip oscuro del sistema para el comentario de rechazo. Es un único div
+// con posición fija (no un ::after de la celda) porque .table-wrap tiene
+// overflow y recortaría cualquier tooltip que se dibujara dentro de la tabla.
+(function activarTooltipsRechazo() {
+  let tip = null;
+  function mostrar(el) {
+    const texto = el.getAttribute('data-tip');
+    if (!texto) return;
+    if (!tip) {
+      tip = document.createElement('div');
+      tip.className = 'rechazo-tooltip';
+      document.body.appendChild(tip);
+    }
+    tip.textContent = texto;
+    tip.style.display = 'block';
+    const r = el.getBoundingClientRect();
+    const t = tip.getBoundingClientRect();
+    let left = Math.min(Math.max(8, r.left + r.width / 2 - t.width / 2), window.innerWidth - t.width - 8);
+    let top = r.top - t.height - 8;
+    if (top < 8) top = r.bottom + 8;
+    tip.style.left = left + 'px';
+    tip.style.top = top + 'px';
+  }
+  function ocultar() { if (tip) tip.style.display = 'none'; }
+  document.addEventListener('mouseover', e => { const el = e.target.closest && e.target.closest('.rechazo-comentario'); if (el) mostrar(el); });
+  document.addEventListener('mouseout', e => { const el = e.target.closest && e.target.closest('.rechazo-comentario'); if (el) ocultar(); });
+  document.addEventListener('scroll', ocultar, true);
+})();
+
+function refrescarDetalleDiasABordo() {
+  if (gastoActivoTipo !== 'Días a Bordo' || !gastoActivoId) return;
+  regenerarDiasABordo(gastoActivoId);
+  const detalle = obtenerDetalleGastoPorTipo('Días a Bordo', gastoActivoId);
+  if (detalle) renderGrillaDetalleGasto('Días a Bordo', detalle);
+  if (typeof filtrarGastosOperativos === 'function') filtrarGastosOperativos(false);
+}
+
+function filaDiaABordoPorJornada(jornadaId) {
+  const detalle = obtenerDetalleGastoPorTipo('Días a Bordo', gastoActivoId);
+  return detalle ? detalle.grilla.find(f => f.jornadaId === jornadaId) : null;
+}
+
+function aprobarDiaDetalle(jornadaId) {
+  if (!puedeAprobarGastos()) { mostrarToast('No tienes permiso para aprobar Días a Bordo.'); return; }
+  aprobarDiasABordo([jornadaId]);
+  refrescarDetalleDiasABordo();
+  mostrarToast('Día a Bordo aprobado.');
+}
+
+let rechazoJornadaId = null;
+function abrirRechazarDia(jornadaId) {
+  if (!puedeAprobarGastos()) { mostrarToast('No tienes permiso para rechazar Días a Bordo.'); return; }
+  const fila = filaDiaABordoPorJornada(jornadaId);
+  rechazoJornadaId = jornadaId;
+  document.getElementById('rechazarDiaResumen').textContent = fila ? `Día ${fila.dia} ${fila.fecha} · ${fila.operacionPer}` : '';
+  document.getElementById('rechazarDiaComentario').value = '';
+  abrirModal('modalRechazarDia');
+}
+
+function confirmarRechazoDia() {
+  const comentario = document.getElementById('rechazarDiaComentario').value.trim();
+  if (!comentario) { mostrarToast('Escribe el comentario del rechazo; es obligatorio.'); return; }
+  if (!rechazarDiaABordo(rechazoJornadaId, comentario)) { mostrarToast('No se pudo rechazar el día.'); return; }
+  cerrarModal('modalRechazarDia');
+  rechazoJornadaId = null;
+  refrescarDetalleDiasABordo();
+  mostrarToast('Día rechazado; no se pagará y el colaborador verá tu comentario.');
 }
 
 // Modal simple con las fotos que el operario adjuntó desde el app (sin
