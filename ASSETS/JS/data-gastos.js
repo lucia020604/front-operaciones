@@ -660,9 +660,9 @@ function actualizarAlertaFeriadoEspecial() {
       id: 'feriado-especial-tipo-cambio',
       tipo: 'feriadoEspecial',
       prioridad: 'por_vencer',
-      titulo: 'Hoy es un Feriado Especial',
-      mensaje: 'Falta registrar el tipo de cambio de hoy en Registro de Gastos Operativos > Configuración.',
-      url: 'registro-gastos-operativos.html'
+      titulo: 'Falta registrar el tipo de cambio',
+      mensaje: 'Hoy es Feriado Especial. Regístralo para calcular el pago de Días a Bordo.',
+      url: '../PRECINTOS/control-precintos.html'
     });
   } else {
     notifEliminar('feriado-especial-tipo-cambio');
