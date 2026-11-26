@@ -215,7 +215,10 @@ function notifMostrarModalDetalle(n) {
           <div class="notif-detalle-lista" id="notifDetalleLista"></div>
         </div>
         <div class="modal-footer">
-          <button class="btn-cancelar" onclick="cerrarModal('modalNotifDetalle')">Cerrar</button>
+          <button class="btn-cancelar" onclick="cerrarModal('modalNotifDetalle')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+            Cerrar
+          </button>
         </div>
       </div>`;
     document.body.appendChild(modal);
