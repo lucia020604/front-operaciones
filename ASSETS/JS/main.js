@@ -1043,6 +1043,7 @@ const LOGO_INTERTEK_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAC7gAAAfQCAMAAABlzOIIAAAABG
 // =================================================
 const NOTIF_BASE_JS = document.currentScript ? document.currentScript.src.replace(/main\.js.*$/, '') : '';
 const RUTA_ALERTAS_DOCUMENTOS = '../INICIO/alertas-documentos.html';
+const RUTA_INFO_PROFESIONAL_NOTIF = '../CONFIGURACION/informacion-profesional.html';
 
 function notifDocumentosAlertables() {
   if (typeof COLABORADORES_VERIF === 'undefined' || typeof DOCUMENTOS_VERIF === 'undefined') return [];
@@ -1057,7 +1058,7 @@ function notifDocumentosAlertables() {
   const agregar = (colab, documento, fin, limite) => {
     const dias = diasHasta(fin);
     if (dias > limite) return;
-    lista.push({ nombre: `${colab.nombre} ${colab.apellido}`, documento, fin: fmt(fin), dias, vencido: dias < 0 });
+    lista.push({ id: colab.id, nombre: `${colab.nombre} ${colab.apellido}`, documento, fin: fmt(fin), dias, vencido: dias < 0 });
   };
   COLABORADORES_VERIF.forEach(c => {
     if (c.contratos && c.contratos.length) {
@@ -1088,15 +1089,17 @@ function notifActualizarDocumentos() {
         ? `${items.length} documento${plural ? 's' : ''} vencido${plural ? 's' : ''}`
         : `${items.length} documento${plural ? 's' : ''} por vencer`,
       mensaje: vencido
-        ? 'Ya pasó su fecha de vencimiento. Revisa Alertas de Documentos.'
-        : 'Están dentro de sus días de aviso. Revisa Alertas de Documentos.',
+        ? 'Ya pasó su fecha de vencimiento. Ábrelos para completar el documento.'
+        : 'Están dentro de sus días de aviso. Ábrelos para completar el documento.',
       url: RUTA_ALERTAS_DOCUMENTOS,
       items: items.map(d => ({
         titulo: `${d.nombre} — ${d.documento}`,
         subtitulo: vencido
           ? `Venció el ${d.fin} (hace ${Math.abs(d.dias)} día${Math.abs(d.dias) === 1 ? '' : 's'})`
           : (d.dias === 0 ? `Vence hoy (${d.fin})` : `Vence el ${d.fin} (en ${d.dias} día${d.dias === 1 ? '' : 's'})`),
-        url: RUTA_ALERTAS_DOCUMENTOS
+        // Cada documento lleva a Información Profesional, ya en el perfil de
+        // esa persona y en la pestaña donde se completa/renueva el documento.
+        url: `${RUTA_INFO_PROFESIONAL_NOTIF}?perfil=${d.id}&tab=${d.documento === 'Contrato de Trabajo' ? 'contrato' : 'documentacion'}`
       }))
     });
   };
@@ -1108,7 +1111,7 @@ function notifActualizarDocumentos() {
 // Feriado Especial — la alerta real (actualizarAlertaFeriadoEspecial en
 // data-gastos.js) solo se enciende el día del feriado.
 function notifSembrarEjemploTipoCambio() {
-  const FLAG = 'seedNotifEjemploTipoCambioV5';
+  const FLAG = 'seedNotifEjemploTipoCambioV6';
   try { if (localStorage.getItem(FLAG)) return; } catch (e) { return; }
   notifUpsertar({
     id: 'feriado-especial-tipo-cambio-ejemplo',
