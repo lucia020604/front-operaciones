@@ -1124,8 +1124,47 @@ function notifSembrarEjemploTipoCambio() {
   try { localStorage.setItem(FLAG, '1'); } catch (e) { /* sin storage: se reintenta */ }
 }
 
+// Más ejemplos (una sola vez por navegador) para que la campana muestre de
+// entrada los distintos tipos de aviso aunque esa pantalla todavía no se haya
+// abierto. Usan los mismos ids que los avisos reales: cuando el módulo
+// correspondiente los recalcula, los reemplaza con los datos de verdad.
+function notifSembrarEjemplosVarios() {
+  const FLAG = 'seedNotifEjemplosVariosV1';
+  try { if (localStorage.getItem(FLAG)) return; } catch (e) { return; }
+  const urlOps = '../OPERACIONES/seguimiento-operaciones.html';
+  notifAgregar({
+    id: 'reporte_vencido_grupo', tipo: 'reporte_pendiente_grupo', prioridad: 'vencido',
+    titulo: '2 operaciones vencidas sin reportar',
+    mensaje: 'Llevan más de 48h completadas sin marcarse como Reportado.',
+    items: [
+      { titulo: 'OP011 — MEGARA', subtitulo: '72h sin reportar · Loading · Callao → Supe', url: urlOps },
+      { titulo: 'OP015 — MEGARA', subtitulo: '55h sin reportar · Loading · Callao → Supe', url: urlOps }
+    ]
+  });
+  notifAgregar({
+    id: 'reporte_por_vencer_grupo', tipo: 'reporte_pendiente_grupo', prioridad: 'por_vencer',
+    titulo: '1 operación por vencer sin reportar',
+    mensaje: 'Llevan entre 12 y 48h completadas sin marcarse como Reportado.',
+    items: [{ titulo: 'OP001 — MEGARA', subtitulo: '20h sin reportar · Loading · Supe → Callao', url: urlOps }]
+  });
+  notifAgregar({
+    id: 'dias-a-bordo-pendientes-ejemplo', tipo: 'diasABordoEjemplo', prioridad: 'por_vencer',
+    titulo: '4 Días a Bordo por revisar',
+    mensaje: 'Hay días del período actual pendientes de aprobar o rechazar.',
+    url: '../GASTOS/registro-gastos-operativos.html'
+  });
+  notifAgregar({
+    id: 'periodo-por-cerrar-ejemplo', tipo: 'periodoEjemplo', prioridad: 'info',
+    titulo: 'El período está por cerrar',
+    mensaje: 'Revisa los Días a Bordo pendientes antes del cierre: los no revisados se aprueban solos.',
+    url: '../GASTOS/registro-gastos-operativos.html'
+  });
+  try { localStorage.setItem(FLAG, '1'); } catch (e) { /* sin storage: se reintenta */ }
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   notifSembrarEjemploTipoCambio();
+  notifSembrarEjemplosVarios();
   if (typeof COLABORADORES_VERIF !== 'undefined') { notifActualizarDocumentos(); return; }
   // La página no trae la data de documentos: se carga aquí solo para avisar.
   const sc = document.createElement('script');
